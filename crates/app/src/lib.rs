@@ -8,6 +8,7 @@ pub mod csv_produtos;
 pub mod emissao;
 pub mod estado;
 pub mod instancia;
+pub mod janela;
 pub mod pasta_dados;
 pub mod pasta_notas;
 pub mod raizes;

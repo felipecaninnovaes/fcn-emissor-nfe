@@ -31,7 +31,6 @@ tauri = { version = "2.11.6", features = [] }
 # No Linux, o seletor pelo xdg-desktop-portal: abre o diálogo do ambiente (KDE, GNOME), não o do GTK.
 tauri-plugin-dialog = { version = "2.7.3", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-updater = "2.12.0"
-tauri-plugin-window-state = "2.4.1"
 tokio = { version = "1.53.3", features = ["sync", "time"] }
 tracing = "0.1"
 tracing-appender = "0.2"

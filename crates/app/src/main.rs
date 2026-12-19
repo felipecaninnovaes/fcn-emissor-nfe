@@ -8,27 +8,109 @@ mod comandos;
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use tauri::{PhysicalPosition, PhysicalSize};
+
+use emissor_nfe::janela::{self, Area, EstadoJanela};
 use emissor_nfe::{Estado, instancia, pasta_dados, registro};
 
-/// Na primeira abertura (sem tamanho guardado pelo plugin window-state) a janela ocupa 90% da
-/// área útil do monitor, centralizada; depois volta sempre com o tamanho e a posição da última vez.
-fn dimensionar_primeira_abertura(app: &tauri::App) -> tauri::Result<()> {
-    let guardado = app
-        .path()
-        .app_config_dir()?
-        .join(tauri_plugin_window_state::DEFAULT_FILENAME);
-    if guardado.exists() {
-        return Ok(());
-    }
+/// Estado da janela principal enquanto o app roda, gravado em `janela.json` ao fechar.
+struct JanelaGuardada {
+    pasta: PathBuf,
+    estado: Mutex<Option<EstadoJanela>>,
+}
+
+/// Abre a janela com o tamanho e a posição da última vez (`janela.json`). Na primeira abertura a
+/// janela ocupa 90% da área útil do monitor, centralizada; se a posição guardada caiu fora de
+/// todos os monitores (monitor desconectado), volta com o tamanho guardado, centralizada.
+fn restaurar_janela(app: &tauri::App, dados: &Path) -> tauri::Result<()> {
     let Some(janela) = app.get_webview_window("main") else {
         return Ok(());
     };
-    if let Some(monitor) = janela.current_monitor()? {
-        let area = monitor.work_area().size;
-        janela.set_size(tauri::PhysicalSize::new(area.width * 9 / 10, area.height * 9 / 10))?;
-        janela.center()?;
+    let guardado = janela::ler(dados);
+    match guardado {
+        Some(estado) => {
+            janela.set_size(PhysicalSize::new(estado.largura, estado.altura))?;
+            let monitores: Vec<Area> = janela
+                .available_monitors()?
+                .iter()
+                .map(|m| Area {
+                    x: m.position().x,
+                    y: m.position().y,
+                    largura: m.size().width,
+                    altura: m.size().height,
+                })
+                .collect();
+            if estado.visivel_em(&monitores) {
+                janela.set_position(PhysicalPosition::new(estado.x, estado.y))?;
+            } else {
+                janela.center()?;
+            }
+            if estado.maximizada {
+                janela.maximize()?;
+            }
+        }
+        None => {
+            if let Some(monitor) = janela.current_monitor()? {
+                let area = monitor.work_area().size;
+                janela.set_size(PhysicalSize::new(area.width * 9 / 10, area.height * 9 / 10))?;
+                janela.center()?;
+            }
+        }
     }
+    app.manage(JanelaGuardada {
+        pasta: dados.to_path_buf(),
+        estado: Mutex::new(guardado),
+    });
     Ok(())
+}
+
+/// Atualiza o estado guardado com o da janela. Maximizada ou minimizada, tamanho e posição ficam
+/// os de antes (como o plugin `window-state` fazia).
+fn observar_janela<R: tauri::Runtime>(janela: &tauri::Window<R>) {
+    let Some(guardada) = janela.try_state::<JanelaGuardada>() else {
+        return;
+    };
+    let maximizada = janela.is_maximized().unwrap_or(false);
+    let minimizada = janela.is_minimized().unwrap_or(false);
+    let mut estado = guardada.estado.lock().unwrap_or_else(|e| e.into_inner());
+    if minimizada {
+        return;
+    }
+    if maximizada {
+        if let Some(e) = estado.as_mut() {
+            e.maximizada = true;
+        }
+        return;
+    }
+    if let (Ok(tamanho), Ok(posicao)) = (janela.inner_size(), janela.outer_position())
+        && tamanho.width > 0
+        && tamanho.height > 0
+    {
+        *estado = Some(EstadoJanela {
+            largura: tamanho.width,
+            altura: tamanho.height,
+            x: posicao.x,
+            y: posicao.y,
+            maximizada: false,
+        });
+    }
+}
+
+/// Grava o estado guardado em `janela.json`. Uma falha só fica no log: a janela abre no tamanho
+/// padrão da próxima vez.
+fn gravar_janela<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(guardada) = app.try_state::<JanelaGuardada>() else {
+        return;
+    };
+    let estado = *guardada.estado.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(estado) = estado
+        && let Err(e) = janela::gravar(&guardada.pasta, &estado)
+    {
+        tracing::warn!(erro = %e, "não foi possível guardar o tamanho e a posição da janela");
+    }
 }
 
 /// No build de desenvolvimento o título da janela termina em "— DESENVOLVIMENTO", para não ser
@@ -58,17 +140,10 @@ fn preferir_x11_no_kde() {
 }
 
 fn main() {
-    use tauri_plugin_window_state::StateFlags;
-
     #[cfg(target_os = "linux")]
     preferir_x11_no_kde();
 
     tauri::Builder::default()
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
-                .build(),
-        )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -88,9 +163,16 @@ fn main() {
                 return Ok(());
             };
             app.manage(trava);
-            dimensionar_primeira_abertura(app)?;
-            marcar_desenvolvimento(app)?;
             registro::iniciar(&dados);
+            // O build de desenvolvimento não toca na pasta do instalado (`pasta_dados`).
+            if !pasta_dados::DESENVOLVIMENTO
+                && let Ok(config) = app.path().app_config_dir()
+                && let Err(e) = janela::migrar_do_plugin(&config, &dados)
+            {
+                tracing::warn!(erro = %e, "não foi possível converter o estado antigo da janela");
+            }
+            restaurar_janela(app, &dados)?;
+            marcar_desenvolvimento(app)?;
             app.manage(Estado::novo(dados));
             Ok(())
         })
@@ -162,6 +244,20 @@ fn main() {
             comandos::desativar_produto,
             comandos::reativar_produto,
         ])
-        .run(tauri::generate_context!())
-        .expect("falha ao iniciar o aplicativo");
+        .on_window_event(|janela, evento| match evento {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => observar_janela(janela),
+            tauri::WindowEvent::CloseRequested { .. } => {
+                observar_janela(janela);
+                gravar_janela(janela.app_handle());
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("falha ao iniciar o aplicativo")
+        // Cmd+Q no macOS e o reinício da atualização saem sem `CloseRequested`.
+        .run(|app, evento| {
+            if let tauri::RunEvent::Exit = evento {
+                gravar_janela(app);
+            }
+        });
 }

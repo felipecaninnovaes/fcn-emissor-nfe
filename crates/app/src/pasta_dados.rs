@@ -48,9 +48,9 @@ fn resolver_em(padrao: PathBuf, desenvolvimento: bool) -> io::Result<PathBuf> {
 }
 
 /// Move o conteúdo de `antiga` para `nova` sem sobrescrever nada, arquivo a arquivo (cada
-/// `rename` é atômico; se for interrompida, a próxima execução completa). O arquivo do
-/// `window-state` fica onde está: o plugin o lê e grava em `app_config_dir()`, que no macOS é a
-/// pasta antiga, e movê-lo faria a janela esquecer o tamanho e a posição.
+/// `rename` é atômico; se for interrompida, a próxima execução completa). O arquivo do antigo
+/// plugin `window-state` fica onde está: `janela::migrar_do_plugin` o converte depois e remove a
+/// pasta antiga, que então ficou vazia.
 #[cfg(any(target_os = "macos", test))]
 fn migrar(antiga: &Path, nova: &Path) -> io::Result<()> {
     if !antiga.is_dir() || antiga == nova {
@@ -62,7 +62,7 @@ fn migrar(antiga: &Path, nova: &Path) -> io::Result<()> {
         let Some(nome) = origem.file_name() else {
             continue;
         };
-        if nome == tauri_plugin_window_state::DEFAULT_FILENAME {
+        if nome == crate::janela::ARQUIVO_DO_PLUGIN {
             continue;
         }
         let destino = nova.join(nome);
@@ -70,7 +70,8 @@ fn migrar(antiga: &Path, nova: &Path) -> io::Result<()> {
             std::fs::rename(&origem, &destino)?;
         }
     }
-    // Só remove a pasta antiga se ficou vazia; o que restou (conflito) fica para o operador.
+    // Só remove a pasta antiga se ficou vazia; o que restou (conflito ou o arquivo do antigo
+    // `window-state`, que `janela` trata) fica.
     let _ = std::fs::remove_dir(antiga);
     Ok(())
 }
@@ -175,13 +176,13 @@ mod testes {
         let (antiga, nova) = par(&base);
         std::fs::create_dir_all(&antiga).unwrap();
         std::fs::write(antiga.join("emissor-nfe.db"), b"banco").unwrap();
-        let estado = antiga.join(tauri_plugin_window_state::DEFAULT_FILENAME);
+        let estado = antiga.join(crate::janela::ARQUIVO_DO_PLUGIN);
         std::fs::write(&estado, b"{}").unwrap();
 
         migrar(&antiga, &nova).unwrap();
 
         assert!(estado.exists());
-        assert!(!nova.join(tauri_plugin_window_state::DEFAULT_FILENAME).exists());
+        assert!(!nova.join(crate::janela::ARQUIVO_DO_PLUGIN).exists());
         assert!(nova.join("emissor-nfe.db").exists());
         std::fs::remove_dir_all(base).unwrap();
     }

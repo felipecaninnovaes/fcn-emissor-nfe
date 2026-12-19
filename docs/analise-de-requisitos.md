@@ -27,7 +27,7 @@ Levantamento do que é preciso para construir um emissor desktop de NF-e com a m
 | Camada | Tecnologia no projeto atual | Uso na NF-e |
 | --- | --- | --- |
 | Linguagem / build | Rust 2024 (`rust-version` 1.88), workspace `crates/*`, `just`, Devbox, pre-commit, gitleaks, cargo-deny | igual |
-| App desktop | Tauri 2 (`updater`, `dialog`, `window-state`), MSI/DMG/AppImage, atualização pelas Releases | igual |
+| App desktop | Tauri 2 (`updater`, `dialog`), MSI/DMG/AppImage, atualização pelas Releases | igual |
 | Interface | HTML/CSS/JS puro, módulos ES, sem Node nem bundler ([ADR 0001](../../emissor-de-nota/docs/decisoes/0001-interface-sem-bundler.md)), IBM Plex embutida, CSP `default-src 'self'` | igual |
 | Banco | SQLite + SQLCipher via `sqlx` 0.8, WAL, `synchronous = FULL`, migrações numeradas | igual, esquema novo |
 | Cofre | Argon2id + AES-256-GCM, senha mestra, certificados cifrados | igual (copiar) |

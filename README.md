@@ -26,7 +26,7 @@ O `just app` (ou `cargo run -p emissor-nfe`) abre o build de debug, que nunca us
 - pasta padrão das notas `Documentos\NF-e-dev`;
 - título da janela terminando em "— DESENVOLVIMENTO".
 
-É automático (`pasta_dados::DESENVOLVIMENTO`, igual a `cfg!(debug_assertions)`): não há variável nem configuração. O tamanho e a posição da janela (plugin window-state) continuam compartilhados com o instalado. Para testar com dados reais, copie **juntos** `emissor-nfe.db` (com `-wal` e `-shm`, se existirem) e `emissor-nfe.cofre` da pasta do instalado para a `.dev`, com os dois apps fechados: o banco só abre com o cofre que o acompanha.
+É automático (`pasta_dados::DESENVOLVIMENTO`, igual a `cfg!(debug_assertions)`): não há variável nem configuração. O tamanho e a posição da janela também são próprios (`janela.json` na pasta `.dev`). Para testar com dados reais, copie **juntos** `emissor-nfe.db` (com `-wal` e `-shm`, se existirem) e `emissor-nfe.cofre` da pasta do instalado para a `.dev`, com os dois apps fechados: o banco só abre com o cofre que o acompanha.
 
 ## Crates
 

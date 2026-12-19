@@ -4,6 +4,9 @@ Todas as mudanças relevantes para usuários deste projeto. Formato baseado em [
 
 ## [Unreleased]
 
+### Fixed
+- macOS: a pasta `br.emissor-nfe.app` em `~/Library/Application Support`, que o Finder mostra como aplicativo, não é mais recriada. O tamanho e a posição da janela passam para `janela.json`, na pasta de dados `br.emissor-nfe`; na primeira abertura, o tamanho guardado é trazido e a pasta antiga é apagada se ficou vazia.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
