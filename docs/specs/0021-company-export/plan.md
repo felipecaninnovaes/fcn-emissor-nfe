@@ -216,4 +216,4 @@ A regra de validação é uma só: o conteúdo do arquivo são os **formulários
 Reverter a versão do app. A coluna `conferir_numeracao` tem padrão 0 e a versão anterior a ignora, então uma empresa importada e ainda marcada volta a emitir. Por isso, confira a numeração antes de voltar a versão. As empresas importadas são cadastros comuns. Os arquivos `.nfeemp` gerados não têm uso fora do app.
 
 ## Decisões que viram ADR
-- → ADR 0015: o formato `.nfeemp` (identificador, versão, cabeçalho do `Cofre`, contexto, SHA-256, conteúdo em formulários) e a regra da numeração (marca na empresa nova, conferência pelo operador, Produção com as travas da ativação).
+- → [ADR 0015](../../adr/0015-company-export-format-and-numbering-check.md): o formato `.nfeemp` (identificador, versão, cabeçalho do `Cofre`, contexto, SHA-256, conteúdo em formulários) e a regra da numeração (marca na empresa nova, conferência pelo operador, Produção com as travas da ativação).

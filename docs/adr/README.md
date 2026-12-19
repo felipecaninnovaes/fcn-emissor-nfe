@@ -18,3 +18,4 @@ Decisões difíceis de reverter, com contexto e alternativas. Crie com `/adr`. M
 | [0012](0012-notes-folder-layout.md) | Pasta das notas: caminho, nomes dos arquivos e o que nunca é sobrescrito | aceito |
 | [0013](0013-taxation-on-the-product.md) | Tributação no produto em vez de perfis de tributação | proposto |
 | [0014](0014-installer-bundled-xmllint-and-updater-key.md) | xmllint embutido no instalador do Windows e chave própria do atualizador | aceito |
+| [0015](0015-company-export-format-and-numbering-check.md) | Formato `.nfeemp` e conferência da numeração pelo operador | aceito |
