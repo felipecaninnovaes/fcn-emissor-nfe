@@ -4,6 +4,9 @@ Todas as mudanças relevantes para usuários deste projeto. Formato baseado em [
 
 ## [Unreleased]
 
+### Changed
+- Cadastro de produto mais largo e em blocos: "Produto" (código, descrição, NCM, unidade e preço), "ICMS e CFOP", "IBS e CBS" (com a atividade no Simples) e "Informações adicionais". Os campos e as regras não mudam.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
