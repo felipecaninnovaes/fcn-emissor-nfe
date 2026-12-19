@@ -374,13 +374,17 @@ mod tests {
         let pasta = std::env::temp_dir().join(format!("nfe-poc-config-{}", std::process::id()));
         std::fs::create_dir_all(&pasta).unwrap();
         let arquivo = pasta.join("config.toml");
-        let texto = EXEMPLO.replacen("xmllint = ", "xsd = \"meus-xsd\"\nxmllint = ", 1);
+        // `C:/...` do exemplo só é absoluto no Windows: o teste usa um absoluto do sistema atual.
+        let pfx = std::env::temp_dir().join("e-cnpj-a1.pfx");
+        let texto = EXEMPLO
+            .replacen("xmllint = ", "xsd = \"meus-xsd\"\nxmllint = ", 1)
+            .replace("\"C:/caminho/para/e-cnpj-a1.pfx\"", &format!("'{}'", pfx.display()));
         std::fs::write(&arquivo, texto).unwrap();
         let c = Config::ler(&arquivo).unwrap();
         assert_eq!(c.saida, pasta.join("saida"));
         assert_eq!(c.xsd.unwrap(), pasta.join("meus-xsd"));
         // Caminho absoluto fica como está.
-        assert_eq!(c.certificado.pfx, PathBuf::from("C:/caminho/para/e-cnpj-a1.pfx"));
+        assert_eq!(c.certificado.pfx, pfx);
         assert_eq!(c.xmllint, PathBuf::from("xmllint"));
         std::fs::remove_dir_all(&pasta).unwrap();
     }
