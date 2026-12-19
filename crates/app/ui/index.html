@@ -548,49 +548,60 @@
 </dialog>
 
 <!-- ======================= produto ======================= -->
-<dialog id="dlg-produto" class="estreito" aria-labelledby="titulo-produto">
+<dialog id="dlg-produto" class="largo" aria-labelledby="titulo-produto">
   <form method="dialog" id="form-produto" novalidate>
     <header class="dialogo-topo"><h2 id="titulo-produto">Novo produto</h2></header>
     <div class="dialogo-corpo">
-      <div class="grade">
-        <div class="c4"><label for="prod-codigo">Código</label><input id="prod-codigo" name="codigo" required maxlength="60" autocomplete="off"></div>
-        <div class="c8"><label for="prod-descricao">Descrição</label><input id="prod-descricao" name="descricao" required maxlength="120"></div>
-        <div class="c12 campo-ncm"><label for="prod-ncm">NCM</label>
-          <div class="busca"><input id="prod-ncm" name="ncm" required autocomplete="off" placeholder="Código ou descrição da mercadoria">
-            <div class="resultados" hidden></div></div>
-          <p class="ajuda" id="prod-ncm-descricao" aria-live="polite"></p></div>
-        <div class="c4"><label for="prod-unidade">Unidade</label><input id="prod-unidade" name="unidade" required maxlength="6" value="UN"></div>
-        <div class="c4"><label for="prod-preco">Preço (R$)</label><input id="prod-preco" name="preco" required inputmode="decimal" autocomplete="off"></div>
-        <div class="c12"><label for="prod-atividade">Atividade no Simples (cAtivSN)</label><select id="prod-atividade" name="atividadeSimples">
-          <option value="01">01 — Revenda ou venda de mercadoria industrializada pelo contribuinte (Anexo I)</option></select></div>
-        <div class="c12"><label for="prod-informacoes">Informações adicionais (opcional)</label>
-          <textarea id="prod-informacoes" name="informacoesAdicionais" rows="2" aria-describedby="prod-informacoes-ajuda"></textarea>
-          <p class="ajuda" id="prod-informacoes-ajuda">Texto padrão de cada linha da emissão com este produto, que pode ser editado na nota. Sai abaixo do item na nota e no DANFE (por exemplo, número de série, lote ou garantia). Até 500 caracteres; as quebras de linha viram espaço.</p></div>
-      </div>
-      <p class="ajuda">Preço com até 4 casas decimais.</p>
       <fieldset class="bloco">
-        <legend>Tributação</legend>
-      <div class="grade" id="prod-tributacao">
-        <div class="c12"><label for="prod-origem">Origem da mercadoria</label><select id="prod-origem" name="origem">
-          <option value="0">0 — Nacional, exceto as indicadas nos códigos 3, 4, 5 e 8</option></select></div>
-        <div class="c6"><label for="prod-cfop-interno">CFOP dentro de SP</label><input id="prod-cfop-interno" name="cfopInterno" required inputmode="numeric" maxlength="4" autocomplete="off" value="5102"></div>
-        <div class="c6"><label for="prod-cfop-interestadual">CFOP para fora de SP</label><input id="prod-cfop-interestadual" name="cfopInterestadual" required inputmode="numeric" maxlength="4" autocomplete="off" value="6102"></div>
-        <div class="c12" data-regime="simples"><label for="prod-csosn">CSOSN (ICMS no Simples Nacional)</label><select id="prod-csosn" name="csosn">
-          <option value="">Escolha o CSOSN</option><option value="102">102 — Tributada pelo Simples Nacional sem permissão de crédito</option></select></div>
-        <div class="c12" data-regime="normal"><label for="prod-cst-icms">CST do ICMS (Regime Normal)</label><select id="prod-cst-icms" name="cstIcms">
-          <option value="">Escolha o CST</option></select></div>
-        <div class="c4" data-regime="normal" data-exige="aliquota"><label for="prod-aliquota-icms">Alíquota interna do ICMS (%)</label><input id="prod-aliquota-icms" name="aliquotaIcms" inputmode="decimal" autocomplete="off"></div>
-        <div class="c4" data-regime="normal" data-exige="reducao"><label for="prod-reducao-base">Redução da base (%)</label><input id="prod-reducao-base" name="reducaoBase" inputmode="decimal" autocomplete="off"></div>
-        <div class="c4" data-regime="normal" data-exige="diferimento"><label for="prod-percentual-diferido">Percentual diferido (%)</label><input id="prod-percentual-diferido" name="percentualDiferido" inputmode="decimal" autocomplete="off"></div>
-        <div class="c12"><label for="prod-cbenef">Código de benefício fiscal (cBenef)</label><input id="prod-cbenef" name="cBenef" maxlength="10" autocomplete="off" aria-describedby="prod-cbenef-dica">
-          <p class="ajuda" id="prod-cbenef-dica">8 ou 10 caracteres, ou SEM CBENEF quando não há benefício.</p></div>
-        <div class="c6"><label for="prod-cst-ibs-cbs">CST do IBS/CBS</label><select id="prod-cst-ibs-cbs" name="cstIbsCbs">
-          <option value="000">000 — Tributação integral</option></select></div>
-        <div class="c6"><label for="prod-class-trib">cClassTrib</label><input id="prod-class-trib" name="cClassTrib" required inputmode="numeric" maxlength="6" autocomplete="off" value="000001"></div>
-        <div class="c6" data-ibs-reducao><label for="prod-reducao-ibs-cbs">Redução da alíquota do IBS/CBS (%)</label><input id="prod-reducao-ibs-cbs" name="reducaoAliquotaIbsCbs" inputmode="decimal" autocomplete="off"></div>
-      </div>
+        <legend>Produto</legend>
+        <div class="grade">
+          <div class="c3"><label for="prod-codigo">Código</label><input id="prod-codigo" name="codigo" required maxlength="60" autocomplete="off"></div>
+          <div class="c9"><label for="prod-descricao">Descrição</label><input id="prod-descricao" name="descricao" required maxlength="120"></div>
+          <div class="c6 campo-ncm"><label for="prod-ncm">NCM</label>
+            <div class="busca"><input id="prod-ncm" name="ncm" required autocomplete="off" placeholder="Código ou descrição da mercadoria">
+              <div class="resultados" hidden></div></div>
+            <p class="ajuda" id="prod-ncm-descricao" aria-live="polite"></p></div>
+          <div class="c2"><label for="prod-unidade">Unidade</label><input id="prod-unidade" name="unidade" required maxlength="6" value="UN"></div>
+          <div class="c4"><label for="prod-preco">Preço (R$)</label><input id="prod-preco" name="preco" required inputmode="decimal" autocomplete="off" aria-describedby="prod-preco-ajuda">
+            <p class="ajuda" id="prod-preco-ajuda">Até 4 casas decimais.</p></div>
+        </div>
       </fieldset>
-      <p class="ajuda">Confira a tributação com a contabilidade: o app confere o formato dos códigos, não se são os certos para o produto.</p>
+      <fieldset class="bloco">
+        <legend>ICMS e CFOP</legend>
+        <div class="grade">
+          <div class="c6"><label for="prod-origem">Origem da mercadoria</label><select id="prod-origem" name="origem">
+            <option value="0">0 — Nacional, exceto as indicadas nos códigos 3, 4, 5 e 8</option></select></div>
+          <div class="c3"><label for="prod-cfop-interno">CFOP dentro de SP</label><input id="prod-cfop-interno" name="cfopInterno" required inputmode="numeric" maxlength="4" autocomplete="off" value="5102"></div>
+          <div class="c3"><label for="prod-cfop-interestadual">CFOP para fora de SP</label><input id="prod-cfop-interestadual" name="cfopInterestadual" required inputmode="numeric" maxlength="4" autocomplete="off" value="6102"></div>
+          <div class="c6" data-regime="simples"><label for="prod-csosn">CSOSN (ICMS no Simples Nacional)</label><select id="prod-csosn" name="csosn">
+            <option value="">Escolha o CSOSN</option><option value="102">102 — Tributada pelo Simples Nacional sem permissão de crédito</option></select></div>
+          <div class="c6" data-regime="normal"><label for="prod-cst-icms">CST do ICMS (Regime Normal)</label><select id="prod-cst-icms" name="cstIcms">
+            <option value="">Escolha o CST</option></select></div>
+          <div class="c6"><label for="prod-cbenef">Código de benefício fiscal (cBenef)</label><input id="prod-cbenef" name="cBenef" maxlength="10" autocomplete="off" aria-describedby="prod-cbenef-dica">
+            <p class="ajuda" id="prod-cbenef-dica">8 ou 10 caracteres, ou SEM CBENEF quando não há benefício.</p></div>
+          <div class="c4" data-regime="normal" data-exige="aliquota"><label for="prod-aliquota-icms">Alíquota interna do ICMS (%)</label><input id="prod-aliquota-icms" name="aliquotaIcms" inputmode="decimal" autocomplete="off"></div>
+          <div class="c4" data-regime="normal" data-exige="reducao"><label for="prod-reducao-base">Redução da base (%)</label><input id="prod-reducao-base" name="reducaoBase" inputmode="decimal" autocomplete="off"></div>
+          <div class="c4" data-regime="normal" data-exige="diferimento"><label for="prod-percentual-diferido">Percentual diferido (%)</label><input id="prod-percentual-diferido" name="percentualDiferido" inputmode="decimal" autocomplete="off"></div>
+        </div>
+      </fieldset>
+      <fieldset class="bloco">
+        <legend>IBS e CBS</legend>
+        <div class="grade">
+          <div class="c6"><label for="prod-atividade">Atividade no Simples (cAtivSN)</label><select id="prod-atividade" name="atividadeSimples">
+            <option value="01">01 — Revenda ou venda de mercadoria industrializada pelo contribuinte (Anexo I)</option></select></div>
+          <div class="c4"><label for="prod-cst-ibs-cbs">CST do IBS/CBS</label><select id="prod-cst-ibs-cbs" name="cstIbsCbs">
+            <option value="000">000 — Tributação integral</option></select></div>
+          <div class="c2"><label for="prod-class-trib">cClassTrib</label><input id="prod-class-trib" name="cClassTrib" required inputmode="numeric" maxlength="6" autocomplete="off" value="000001"></div>
+          <div class="c4" data-ibs-reducao><label for="prod-reducao-ibs-cbs">Redução da alíquota do IBS/CBS (%)</label><input id="prod-reducao-ibs-cbs" name="reducaoAliquotaIbsCbs" inputmode="decimal" autocomplete="off"></div>
+        </div>
+        <p class="ajuda">Confira a tributação com a contabilidade: o app confere o formato dos códigos, não se são os certos para o produto.</p>
+      </fieldset>
+      <fieldset class="bloco">
+        <legend>Informações adicionais (opcional)</legend>
+        <label for="prod-informacoes" class="sr">Informações adicionais</label>
+        <textarea id="prod-informacoes" name="informacoesAdicionais" rows="2" aria-describedby="prod-informacoes-ajuda"></textarea>
+        <p class="ajuda" id="prod-informacoes-ajuda">Texto padrão de cada linha da emissão com este produto, que pode ser editado na nota. Sai abaixo do item na nota e no DANFE (por exemplo, número de série, lote ou garantia). Até 500 caracteres; as quebras de linha viram espaço.</p>
+      </fieldset>
       <div id="erro-produto" class="aviso erro" role="alert" hidden></div>
     </div>
     <div class="acoes"><button type="button" class="botao" data-cancelar>Cancelar</button><button class="botao primario" value="salvar">Salvar</button></div>
