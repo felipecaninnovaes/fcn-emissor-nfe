@@ -7,12 +7,20 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use zeroize::Zeroizing;
+
+use nfe_cert::CertificadoA1;
+use nfe_core::Ambiente;
+use nfe_db::empresas::Empresa;
+use nfe_db::numeracao::Numeracao;
+use nfe_sefaz::Sefaz;
 
 use nfe_db::pacote::{self, EXTENSAO, Pacote};
 use nfe_db::transferencia::{Importada, ItemPrevia};
 
 use crate::estado::{EmAndamento, GravacaoEmAndamento};
+use crate::servicos::ambiente::{Falha, Operacao, cnpj_confere, exigir_producao};
 use crate::servicos::certificados::caminho_escolhido;
 use crate::{Estado, R, texto};
 
@@ -153,6 +161,105 @@ pub async fn importar(estado: &Estado, cnpjs: &[String]) -> R<Vec<Importada>> {
         "empresas importadas"
     );
     Ok(importadas)
+}
+
+/// Registra a recusa da conferência na auditoria e no log e devolve a mensagem. O motivo nunca leva
+/// o CNPJ digitado.
+async fn recusar_conferencia(banco: &nfe_db::Banco, empresa_id: i64, motivo: &str, mensagem: String) -> String {
+    if let Err(e) = banco
+        .auditar("conferencia_recusada", Some(empresa_id), Some(motivo))
+        .await
+    {
+        return texto(e);
+    }
+    tracing::warn!(
+        empresa_id,
+        ambiente = "producao",
+        motivo,
+        "conferência da numeração recusada"
+    );
+    mensagem
+}
+
+/// "Conferir numeração" (R7, R8): grava a série e o próximo número do ambiente atual e tira a marca.
+/// Em Produção, passa antes pela confirmação do CNPJ e pelas pré-condições da ativação, com o status
+/// 107 consultado agora; uma recusa deixa a marca e vai para a auditoria.
+pub async fn conferir_numeracao<S, F>(
+    estado: &Estado,
+    empresa_id: i64,
+    numeracao: Numeracao,
+    cnpj_digitado: &str,
+    cliente: F,
+) -> R<Empresa>
+where
+    S: Sefaz,
+    F: FnOnce(&CertificadoA1, Ambiente) -> R<S>,
+{
+    conferir_numeracao_em(estado, empresa_id, numeracao, cnpj_digitado, Utc::now(), cliente).await
+}
+
+/// Como [`conferir_numeracao`], com a data que decide se o certificado está vencido.
+pub async fn conferir_numeracao_em<S, F>(
+    estado: &Estado,
+    empresa_id: i64,
+    numeracao: Numeracao,
+    cnpj_digitado: &str,
+    agora: DateTime<Utc>,
+    cliente: F,
+) -> R<Empresa>
+where
+    S: Sefaz,
+    F: FnOnce(&CertificadoA1, Ambiente) -> R<S>,
+{
+    let sessao = estado.sessao()?;
+    // Como a ativação: nenhuma emissão, consulta ou evento corre durante a conferência.
+    let _em_andamento = EmAndamento::marcar(estado, empresa_id)?;
+    let banco = &sessao.banco;
+    let empresa = banco.empresa(empresa_id).await.map_err(texto)?;
+    if !empresa.conferir_numeracao {
+        return Err("a numeração deste emitente já foi conferida".into());
+    }
+    let c_stat = match empresa.ambiente {
+        Ambiente::Homologacao => None,
+        Ambiente::Producao => {
+            if !cnpj_confere(cnpj_digitado, empresa.cnpj.as_str()) {
+                return Err(recusar_conferencia(
+                    banco,
+                    empresa_id,
+                    "CNPJ de confirmação não confere",
+                    "o CNPJ digitado não confere com o do emitente; a numeração não foi conferida".into(),
+                )
+                .await);
+            }
+            // A numeração errada recusa antes de falar com a SEFAZ.
+            if let Err(e) = banco
+                .conferir_nova_numeracao(empresa_id, Ambiente::Producao, numeracao)
+                .await
+            {
+                let motivo = format!("numeração recusada: {e}");
+                return Err(recusar_conferencia(banco, empresa_id, &motivo, texto(e)).await);
+            }
+            match exigir_producao(&sessao, empresa_id, agora, cliente, Operacao::Conferencia).await {
+                Ok(c) => Some(c),
+                Err(Falha::Erro(e)) => return Err(e),
+                Err(Falha::Recusa { motivo, mensagem }) => {
+                    return Err(recusar_conferencia(banco, empresa_id, &motivo, mensagem).await);
+                }
+            }
+        }
+    };
+    let empresa = banco
+        .conferir_numeracao_importada(empresa_id, numeracao, c_stat)
+        .await
+        .map_err(texto)?;
+    tracing::info!(
+        empresa_id,
+        ambiente = empresa.ambiente.texto(),
+        serie = numeracao.serie,
+        proximo_numero = numeracao.proximo_numero,
+        "numeração conferida"
+    );
+    Ok(empresa)
 }
 
 #[cfg(test)]

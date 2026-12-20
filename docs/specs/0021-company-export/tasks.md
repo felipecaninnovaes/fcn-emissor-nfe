@@ -81,7 +81,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     - `bloquear_limpa_o_pacote_aberto`.
   - Verificar: `just test -p emissor-nfe transferencia`
 
-- [ ] **T8** — Conferência da numeração no app, com as travas de Produção
+- [x] **T8** — Conferência da numeração no app, com as travas de Produção
   - Requisitos: R7, R8, R11
   - Arquivos: `crates/app/src/servicos/ambiente.rs` (`exigir_producao` extraída de `ativar_producao_em`), `crates/app/src/servicos/transferencia.rs` (`conferir_numeracao`), `crates/app/tests/transferencia.rs`
   - Teste:
@@ -114,3 +114,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 - T5: o comportamento entrou com a T3 (validação antes da transação); a T5 só acrescenta os testes. O de desempenho levou 2,3 s em debug.
 - T6: em Produção, o banco também recusa a conferência sem o `cStat` 107 (defesa; as outras travas ficam no serviço, T8). Devolve a `Empresa` atualizada.
 - T7: o `ca15_auditoria_e_log_sem_a_senha` ficou em `app/tests/fluxo_transferencia.rs`, porque o log é global no processo. As mensagens de senha do `ErroPacote` passaram a "senha da exportação: motivo", o formato campo: motivo da interface. Com erro na importação, o pacote aberto fica (o operador pode desmarcar a empresa inválida e tentar de novo); com sucesso, cancelar ou bloquear, sai.
+- T8: `exigir_producao` não inclui a confirmação do CNPJ: na ativação, a numeração e o envio sem resposta vêm entre o CNPJ e o responsável técnico, e a ordem das recusas ficou a mesma. `cnpj_confere` virou `pub(crate)` e cada um confere o CNPJ antes. As mensagens da conferência terminam em "a numeração não foi conferida".

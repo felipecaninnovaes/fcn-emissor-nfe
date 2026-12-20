@@ -10,7 +10,20 @@ use comum::*;
 use emissor_nfe::Estado;
 use emissor_nfe::emissao::montagem::FormularioEmissao;
 use emissor_nfe::servicos::{cadastros, certificados, cofre, notas, status, transferencia};
+use nfe_db::empresas::Ambiente;
+use nfe_db::numeracao::Numeracao;
 use nfe_xml::retornos::exemplos::ret_status;
+
+const SERIE_1_42: Numeracao = Numeracao {
+    serie: 1,
+    proximo_numero: 42,
+};
+const SERIE_1_50: Numeracao = Numeracao {
+    serie: 1,
+    proximo_numero: 50,
+};
+/// CNPJ do emitente dos testes, como o operador digita.
+const CNPJ: &str = "11.222.333/0001-81";
 
 /// Senha da exportação dos testes (diferente da senha mestra [`SENHA`]).
 const SENHA_EXPORTACAO: &str = "notas de outra máquina";
@@ -210,7 +223,28 @@ async fn ca6_previa_pelo_servico() {
 /// Importa o arquivo do cenário num destino vazio, com certificado e responsável técnico, e
 /// devolve o destino e o id da empresa importada.
 async fn importada(nome: &str) -> (Estado, i64, i64, i64) {
+    importada_com(nome, Ambiente::Homologacao, true, true).await
+}
+
+/// Como [`importada`], com o ambiente da origem e com ou sem certificado e responsável técnico.
+async fn importada_com(
+    nome: &str,
+    ambiente: Ambiente,
+    com_certificado: bool,
+    com_responsavel: bool,
+) -> (Estado, i64, i64, i64) {
     let origem = cenario(&format!("{nome}-origem")).await;
+    let banco_origem = origem.estado.sessao().unwrap().banco;
+    banco_origem
+        .alterar_numeracao(origem.empresa, Ambiente::Homologacao, SERIE_1_42)
+        .await
+        .unwrap();
+    if ambiente == Ambiente::Producao {
+        banco_origem
+            .ativar_producao(origem.empresa, SERIE_1_42, 107)
+            .await
+            .unwrap();
+    }
     let arquivo = exportar(&origem, "empresas.nfeemp").await;
     let destino = estado_aberto(&format!("{nome}-destino")).await;
     let previa = abrir(&destino, arquivo, SENHA_EXPORTACAO).await.unwrap();
@@ -219,13 +253,17 @@ async fn importada(nome: &str) -> (Estado, i64, i64, i64) {
     assert!(importadas[0].criada);
     let banco = destino.sessao().unwrap().banco;
     let id = banco.empresas(false).await.unwrap()[0].id;
-    let arquivo = certificados::registrar_arquivo(&destino, pfx_de_teste());
-    certificados::importar(&destino, id, arquivo.id, SENHA_PFX.into())
-        .await
-        .unwrap();
-    cadastros::salvar_responsavel_tecnico(&destino, formulario_responsavel())
-        .await
-        .unwrap();
+    if com_certificado {
+        let arquivo = certificados::registrar_arquivo(&destino, pfx_de_teste());
+        certificados::importar(&destino, id, arquivo.id, SENHA_PFX.into())
+            .await
+            .unwrap();
+    }
+    if com_responsavel {
+        cadastros::salvar_responsavel_tecnico(&destino, formulario_responsavel())
+            .await
+            .unwrap();
+    }
     let destinatario = banco.destinatarios(id, false).await.unwrap()[0].id;
     let produto = banco.produtos(id, false).await.unwrap()[0].id;
     (destino, id, destinatario, produto)
@@ -312,4 +350,163 @@ async fn bloquear_limpa_o_pacote_aberto() {
         .unwrap_err();
     assert!(erro.contains("abra o arquivo"), "{erro}");
     assert!(destino.sessao().unwrap().banco.empresas(true).await.unwrap().is_empty());
+}
+
+/// O cliente da SEFAZ que nunca devia ser montado (Homologação não consulta).
+fn sem_sefaz(_: &nfe_cert::CertificadoA1, _: Ambiente) -> Result<&'static SefazSimulada, String> {
+    panic!("a conferência em Homologação não consulta a SEFAZ")
+}
+
+/// A última ação da auditoria e o detalhe.
+async fn ultima_auditoria(estado: &Estado) -> (String, Option<String>) {
+    let (_, acao, _, detalhe) = estado.sessao().unwrap().banco.auditoria(1).await.unwrap().remove(0);
+    (acao, detalhe)
+}
+
+async fn marcada(estado: &Estado, id: i64) -> bool {
+    estado
+        .sessao()
+        .unwrap()
+        .banco
+        .empresa(id)
+        .await
+        .unwrap()
+        .conferir_numeracao
+}
+
+/// CA8: conferir 1/50 em Homologação tira a marca, e a revisão passa com o número 50.
+#[tokio::test]
+async fn ca8_conferir_libera_a_emissao() {
+    let (destino, id, destinatario, produto) = importada("transf-ca8").await;
+    let empresa = transferencia::conferir_numeracao(&destino, id, SERIE_1_50, "", sem_sefaz)
+        .await
+        .unwrap();
+    assert!(!empresa.conferir_numeracao);
+    let revisao = notas::preparar(&destino, id, formulario_emissao(destinatario, produto))
+        .await
+        .unwrap();
+    assert_eq!((revisao.serie, revisao.numero), (1, 50));
+    assert_eq!(
+        ultima_auditoria(&destino).await,
+        (
+            "numeracao_conferida".into(),
+            Some("ambiente homologacao; série 1; próximo número 50".into())
+        )
+    );
+    // Já conferida: não há o que conferir de novo.
+    assert!(
+        transferencia::conferir_numeracao(&destino, id, SERIE_1_50, "", sem_sefaz)
+            .await
+            .is_err()
+    );
+}
+
+/// CA9: a numeração mudada pelo cadastro não libera a emissão.
+#[tokio::test]
+async fn ca9_numeracao_pelo_cadastro_nao_libera() {
+    let (destino, id, destinatario, produto) = importada("transf-ca9").await;
+    cadastros::alterar_numeracao(&destino, id, SERIE_1_50).await.unwrap();
+    assert!(marcada(&destino, id).await);
+    let erro = notas::preparar(&destino, id, formulario_emissao(destinatario, produto))
+        .await
+        .unwrap_err();
+    assert_eq!(erro, nfe_db::transferencia::MENSAGEM_CONFERIR_NUMERACAO);
+}
+
+/// Confere em Produção uma empresa importada assim e devolve o erro; a marca fica e a recusa vai
+/// para a auditoria com o motivo, nunca com o CNPJ digitado.
+async fn recusa_em_producao(
+    nome: &str,
+    com_certificado: bool,
+    com_responsavel: bool,
+    cnpj: &str,
+    sefaz: &SefazSimulada,
+) -> (String, String) {
+    let (destino, id, _, _) = importada_com(nome, Ambiente::Producao, com_certificado, com_responsavel).await;
+    assert_eq!(
+        destino.sessao().unwrap().banco.empresa(id).await.unwrap().ambiente,
+        Ambiente::Producao
+    );
+    let erro = transferencia::conferir_numeracao(&destino, id, SERIE_1_50, cnpj, sefaz.cliente())
+        .await
+        .unwrap_err();
+    assert!(marcada(&destino, id).await, "{erro}");
+    let (acao, detalhe) = ultima_auditoria(&destino).await;
+    assert_eq!(acao, "conferencia_recusada");
+    let detalhe = detalhe.unwrap();
+    for errado in ["98.765.432/0001-98", "98765432000198"] {
+        assert!(!detalhe.contains(errado), "CNPJ digitado na auditoria");
+    }
+    (erro, detalhe)
+}
+
+/// CA10: sem certificado ativo, a marca fica.
+#[tokio::test]
+async fn ca10_producao_sem_certificado() {
+    let sefaz = SefazSimulada::default();
+    let (erro, motivo) = recusa_em_producao("transf-ca10-cert", false, true, CNPJ, &sefaz).await;
+    assert!(erro.contains("sem certificado ativo"), "{erro}");
+    assert!(motivo.contains("sem certificado ativo"), "{motivo}");
+    assert!(sefaz.pedidos.borrow().is_empty());
+}
+
+/// CA10: o CNPJ digitado errado recusa antes de falar com a SEFAZ.
+#[tokio::test]
+async fn ca10_cnpj_errado() {
+    let sefaz = SefazSimulada::default();
+    let (erro, motivo) = recusa_em_producao("transf-ca10-cnpj", true, true, "98.765.432/0001-98", &sefaz).await;
+    assert!(erro.contains("CNPJ digitado não confere"), "{erro}");
+    assert_eq!(motivo, "CNPJ de confirmação não confere");
+    assert!(sefaz.pedidos.borrow().is_empty());
+}
+
+/// CA10: sem responsável técnico, a marca fica.
+#[tokio::test]
+async fn ca10_sem_responsavel() {
+    let sefaz = SefazSimulada::default();
+    let (erro, motivo) = recusa_em_producao("transf-ca10-resp", true, false, CNPJ, &sefaz).await;
+    assert_eq!(
+        erro,
+        "configure o responsável técnico antes de conferir a numeração em Produção"
+    );
+    assert_eq!(motivo, "responsável técnico não cadastrado");
+}
+
+/// CA10: o status de Produção diferente de 107 mantém a marca, com o motivo.
+#[tokio::test]
+async fn ca10_status_diferente_de_107() {
+    let sefaz = SefazSimulada::com(vec![Ok(ret_status("108", "Servico Paralisado Momentaneamente"))]);
+    let (erro, motivo) = recusa_em_producao("transf-ca10-108", true, true, CNPJ, &sefaz).await;
+    assert!(
+        erro.contains("cStat 108") && erro.ends_with("a numeração não foi conferida"),
+        "{erro}"
+    );
+    assert!(motivo.starts_with("status da SEFAZ de Produção: cStat 108"), "{motivo}");
+    assert_eq!(*sefaz.ambientes.borrow(), [Ambiente::Producao]);
+}
+
+/// R8: com tudo em ordem e o 107 da SEFAZ de Produção, a marca sai.
+#[tokio::test]
+async fn ca10_producao_com_107_libera() {
+    let (destino, id, _, _) = importada_com("transf-ca10-107", Ambiente::Producao, true, true).await;
+    let sefaz = SefazSimulada::com(vec![Ok(ret_status("107", "Servico em Operacao"))]);
+    let empresa = transferencia::conferir_numeracao(&destino, id, SERIE_1_50, "11222333000181", sefaz.cliente())
+        .await
+        .unwrap();
+    assert!(!empresa.conferir_numeracao);
+    assert_eq!(empresa.ambiente, Ambiente::Producao);
+    assert_eq!(
+        destino
+            .sessao()
+            .unwrap()
+            .banco
+            .numeracao(id, Ambiente::Producao)
+            .await
+            .unwrap(),
+        SERIE_1_50
+    );
+    assert_eq!(
+        ultima_auditoria(&destino).await.1.as_deref(),
+        Some("ambiente producao; série 1; próximo número 50; status cStat 107")
+    );
 }
