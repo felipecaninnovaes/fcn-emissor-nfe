@@ -2,7 +2,7 @@
 
 Cada tarefa é um commit, termina com `just check` verde e tem um teste que a prova. A ADR 0015 entra antes da T1, pelo `/adr`.
 
-- [ ] **T1** — Formato `.nfeemp`: escrita, leitura e erros
+- [x] **T1** — Formato `.nfeemp`: escrita, leitura e erros
   - Requisitos: R3, R4
   - Arquivos: `crates/nfe-db/src/pacote.rs` (novo), `crates/nfe-db/src/lib.rs`
   - Teste:
@@ -107,3 +107,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 
 ## Notas de desvio
 <!-- T#: o que mudou em relação ao plano e por quê -->
+- T1: além dos testes da lista, `ca5_byte_trocado_no_sha`, `ca5_truncado`, `cabecalho_com_custo_forjado` e `conteudo_que_nao_e_pacote` (JSON inválido sai como `ErroPacote::Conteudo`, sem o conteúdo na mensagem).

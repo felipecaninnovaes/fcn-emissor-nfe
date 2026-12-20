@@ -16,6 +16,7 @@ pub mod empresas;
 pub mod importacao;
 pub mod notas;
 pub mod numeracao;
+pub mod pacote;
 pub mod produtos;
 pub mod responsavel;
 
