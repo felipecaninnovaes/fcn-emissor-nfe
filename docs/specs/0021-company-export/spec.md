@@ -1,6 +1,6 @@
 # 0021 — Exportar e importar empresas entre máquinas
 
-- **Status:** aprovada <!-- rascunho | aprovada | implementada | abandonada -->
+- **Status:** implementada <!-- rascunho | aprovada | implementada | abandonada -->
 - **Autor:** Felipe CN
 - **Data:** 2026-12-19
 - **ADRs relacionados:** [0007](../../adr/0007-copy-db-vault-and-app-from-nfse.md) (banco, cofre e app copiados do NFS-e; deixou a exportação para depois), [0011](../../adr/0011-production-environment-and-numbering.md) (ambiente e numeração por emitente); no FCN Emissor NFS-e, a decisão 0015 (exportação de empresas: só cadastros)
@@ -86,3 +86,4 @@ Cada critério vira pelo menos um teste.
 | Data | Mudança | Motivo |
 |---|---|---|
 | 2026-12-19 | Aprovada | Entrevista com o usuário |
+| 2026-12-19 | Implementada | Branch `feat/0021-company-export` (T1 a T10) |
