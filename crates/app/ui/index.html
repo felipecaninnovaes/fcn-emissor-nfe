@@ -68,6 +68,8 @@
         <div class="cartao barra">
           <div class="barra-acoes">
             <button class="botao primario" id="nova-empresa">Novo emitente</button>
+            <button class="botao" id="exportar-empresas">Exportar empresas…</button>
+            <button class="botao" id="importar-empresas">Importar empresas…</button>
             <label class="linha-check"><input type="checkbox" id="mostrar-desativadas"> Mostrar desativados</label>
           </div>
         </div>
@@ -422,6 +424,11 @@
       </fieldset>
       <fieldset class="bloco" id="bloco-numeracao">
         <legend id="numeracao-legenda">Série e numeração da NF-e</legend>
+        <!-- spec 0021, R6 e R7: emitente importado de outra máquina -->
+        <div id="numeracao-conferir" class="aviso atencao" role="status" hidden><span><strong>Confira a numeração antes de emitir.</strong>
+          Este emitente foi importado de outra máquina, que pode ter emitido números depois da exportação. A emissão fica
+          recusada até a numeração ser conferida.</span>
+          <button type="button" class="botao pequeno" id="conferir-numeracao">Conferir numeração…</button></div>
         <div class="grade">
           <div class="c3"><label for="numeracao-serie">Série</label><input id="numeracao-serie" inputmode="numeric" autocomplete="off"></div>
           <div class="c3"><label for="numeracao-proximo">Próximo número</label><input id="numeracao-proximo" inputmode="numeric" autocomplete="off"></div>
@@ -477,6 +484,104 @@
       <div id="erro-producao" class="aviso erro" role="alert" hidden></div>
     </div>
     <div class="acoes"><button class="botao" value="cancelar" formnovalidate>Cancelar</button><button type="button" class="botao primario perigo" id="producao-ativar" disabled>Ativar Produção</button></div>
+  </form>
+</dialog>
+
+<!-- ======================= exportar empresas (spec 0021, R1) ======================= -->
+<dialog id="dlg-exportar-empresas" class="largo" aria-labelledby="titulo-exportar-empresas">
+  <form method="dialog" id="form-exportar-empresas" novalidate>
+    <header class="dialogo-topo">
+      <h2 id="titulo-exportar-empresas">Exportar empresas</h2>
+      <p class="ajuda">Leva os emitentes marcados, com os produtos, os destinatários e a numeração, para outro computador.</p>
+    </header>
+    <div class="dialogo-corpo">
+      <div class="grade">
+        <div class="c12">
+          <fieldset name="empresas" id="exportar-lista" class="lista-transferencia">
+            <legend>Empresas ativas</legend>
+            <div class="cartao tabela">
+              <table>
+                <caption class="sr">Empresas para exportar</caption>
+                <thead><tr><th scope="col" class="w-check"><span class="sr">Exportar</span></th><th scope="col" class="w-documento">CNPJ</th><th scope="col">Razão social</th><th scope="col" class="w-ambiente">Ambiente</th></tr></thead>
+                <tbody id="exportar-empresas-lista"></tbody>
+              </table>
+            </div>
+          </fieldset>
+        </div>
+        <div class="c6"><label for="exportar-senha">Senha da exportação</label><input id="exportar-senha" name="senha" type="password" autocomplete="new-password" aria-describedby="exportar-senha-ajuda"></div>
+        <div class="c6"><label for="exportar-confirmacao">Confirmação da senha</label><input id="exportar-confirmacao" name="confirmacao" type="password" autocomplete="new-password"></div>
+        <div class="c12"><p class="ajuda" id="exportar-senha-ajuda">Uma frase de pelo menos 10 caracteres, diferente da senha mestra. Ela é pedida
+          ao importar no outro computador e não fica guardada em lugar nenhum: sem ela, o arquivo não abre.</p></div>
+      </div>
+      <div class="aviso atencao" role="note"><span>O arquivo não leva notas, certificados nem o responsável técnico. No outro
+        computador, importe o certificado A1 de cada emitente e confira a numeração antes de emitir.</span></div>
+      <div id="erro-exportar-empresas" class="aviso erro" role="alert" hidden></div>
+    </div>
+    <div class="acoes"><button type="button" class="botao" data-cancelar>Cancelar</button><button class="botao primario" id="exportar-confirmar">Exportar…</button></div>
+  </form>
+</dialog>
+
+<!-- ======================= importar empresas (spec 0021, R4, R5) ======================= -->
+<dialog id="dlg-importar-empresas" class="largo" aria-labelledby="titulo-importar-empresas">
+  <form method="dialog" id="form-importar-empresas" novalidate>
+    <header class="dialogo-topo">
+      <h2 id="titulo-importar-empresas">Importar empresas</h2>
+      <p class="ajuda" id="importar-empresas-arquivo-nome"></p>
+    </header>
+    <div class="dialogo-corpo">
+      <div id="importar-etapa-abrir">
+        <div class="grade">
+          <div class="c12"><label for="importar-arquivo">Arquivo .nfeemp</label><div class="com-botao"><input id="importar-arquivo" name="arquivo" readonly placeholder="Nenhum arquivo escolhido">
+            <button type="button" class="botao" id="importar-escolher">Escolher arquivo…</button></div></div>
+          <div class="c12"><label for="importar-senha">Senha da exportação</label><input id="importar-senha" name="senha" type="password" autocomplete="off"></div>
+        </div>
+        <p class="ajuda">A senha definida ao exportar no outro computador (não é a senha mestra deste).</p>
+      </div>
+      <div id="importar-etapa-previa" hidden>
+        <div class="cartao tabela">
+          <div class="rolagem">
+          <table>
+            <caption class="sr">Empresas do arquivo</caption>
+            <thead><tr><th scope="col" class="w-check"><span class="sr">Importar</span></th><th scope="col" class="w-documento">CNPJ</th><th scope="col">Razão social</th><th scope="col" class="w-ambiente">Ambiente</th><th scope="col" class="w-quantidade">Produtos</th><th scope="col" class="w-quantidade">Destinatários</th><th scope="col" class="w-situacao">Neste computador</th></tr></thead>
+            <tbody id="importar-previa"></tbody>
+          </table>
+          </div>
+        </div>
+        <p class="ajuda"><strong>Nova:</strong> cadastrada como no arquivo, no mesmo ambiente e com a numeração do arquivo, que precisa
+          ser conferida antes de emitir. <strong>Já existe:</strong> os dados, os produtos (pelo código) e os destinatários (pelo
+          documento) são atualizados; o ambiente, a numeração, os certificados e as notas deste computador não mudam.</p>
+      </div>
+      <div id="erro-importar-empresas" class="aviso erro" role="alert" hidden></div>
+    </div>
+    <div class="acoes"><button type="button" class="botao" data-cancelar>Cancelar</button><button class="botao primario" id="importar-confirmar">Abrir</button></div>
+  </form>
+</dialog>
+
+<!-- ======================= conferir numeração (spec 0021, R7, R8) ======================= -->
+<dialog id="dlg-conferir" class="largo" aria-labelledby="titulo-conferir">
+  <form method="dialog" id="form-conferir" novalidate>
+    <header class="dialogo-topo">
+      <h2 id="titulo-conferir">Conferir numeração</h2>
+      <p class="ajuda" id="conferir-emitente"></p>
+    </header>
+    <div class="dialogo-corpo">
+      <div class="aviso atencao" role="note"><span><strong>A outra máquina pode ter emitido números depois da exportação.</strong>
+        Confira lá (ou no portal da SEFAZ) a última NF-e autorizada desta série e informe o próximo número livre. Um número
+        repetido é rejeitado pela SEFAZ.</span></div>
+      <div class="grade">
+        <div class="c3"><label for="conferir-serie">Série</label><input id="conferir-serie" name="serie" inputmode="numeric" autocomplete="off"></div>
+        <div class="c3"><label for="conferir-proximo">Próximo número</label><input id="conferir-proximo" name="proximoNumero" inputmode="numeric" autocomplete="off"></div>
+        <div class="c6"><p class="ajuda" id="conferir-ambiente"></p></div>
+      </div>
+      <div id="conferir-bloco-producao" hidden>
+        <label for="conferir-cnpj">Para confirmar, digite o CNPJ do emitente: <span class="dado" id="conferir-cnpj-esperado"></span></label>
+        <input id="conferir-cnpj" name="cnpj" autocomplete="off" spellcheck="false">
+        <p class="ajuda">Em Produção, o app confere o certificado ativo e o responsável técnico e consulta o status da SEFAZ-SP
+          de Produção; só com o serviço em operação (cStat 107) a numeração é conferida.</p>
+      </div>
+      <div id="erro-conferir" class="aviso erro" role="alert" hidden></div>
+    </div>
+    <div class="acoes"><button type="button" class="botao" data-cancelar>Cancelar</button><button class="botao primario" id="conferir-confirmar">Conferir numeração</button></div>
   </form>
 </dialog>
 

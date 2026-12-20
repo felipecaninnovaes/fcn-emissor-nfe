@@ -1,10 +1,12 @@
 // Detalhe do emitente: certificado ativo, histórico, importação (R7, R8), Status da SEFAZ (R10),
-// série e numeração da NF-e (spec 0003, R2) e o ambiente, com "Ativar Produção" e "Voltar para
+// série e numeração da NF-e (spec 0003, R2), com "Conferir numeração" do emitente importado
+// (spec 0021, R7), e o ambiente, com "Ativar Produção" e "Voltar para
 // Homologação" (spec 0008, R1, R3, R5).
 
 import { $, chamar, data, esc, invoke, mostrarErro, nomeAmbiente, toast } from "./util.js";
 import { abrirFormulario, aliquotaEmTexto, carregarEmpresas, celulaCertificado } from "./empresas.js";
 import { ErroCampo, abrirDialogo, limparErro } from "./formularios.js";
+import { abrirConferencia } from "./transferencia.js";
 
 /** Detalhe aberto (resposta de `detalhe_empresa`). */
 let atual = null;
@@ -80,6 +82,8 @@ function renderizarAmbiente() {
   $("#ativar-producao").hidden = producao;
   $("#voltar-homologacao").hidden = !producao;
   $("#numeracao-legenda").textContent = `Série e numeração da NF-e (${nomeAmbiente(ambiente)})`;
+  // Spec 0021, R7: o emitente importado só emite depois de conferir a numeração.
+  $("#numeracao-conferir").hidden = !atual.conferir_numeracao;
   $("#status-legenda").textContent = `Status da SEFAZ (${nomeAmbiente(ambiente)} SP)`;
 }
 
@@ -208,6 +212,17 @@ $("#salvar-numeracao").addEventListener("click", async () => {
     await carregarNumeracao();
   } catch (e) {
     mostrarErro(erro, e);
+  }
+});
+
+$("#conferir-numeracao").addEventListener("click", async () => {
+  try {
+    await abrirConferencia(atual, async () => {
+      await abrirDetalhe(atual.id);
+      await carregarEmpresas();
+    });
+  } catch (e) {
+    mostrarErro($("#erro-numeracao"), e);
   }
 });
 

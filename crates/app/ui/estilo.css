@@ -330,6 +330,7 @@ td .acoes { margin: 0; padding: 0; border: 0; justify-content: flex-start; flex-
 .w-ambiente { width: 9rem; }
 .w-serie { width: 4.5rem; }
 .w-certificado { width: 12rem; }
+.w-quantidade { width: 7rem; }
 
 @container tabela (max-width: 64rem) { .sec-1 { display: none; } }
 @container tabela (max-width: 50rem) { .sec-2 { display: none; } }
@@ -707,3 +708,8 @@ kbd {
 .importacao-grade .w-preco { width: 7.5rem; }
 .importacao-grade .w-origem { width: 5rem; }
 #importacao .barra-acoes { margin-top: var(--espaco-3); }
+
+/* Exportar e importar empresas (spec 0021): a lista rola dentro do diálogo. */
+.lista-transferencia .cartao.tabela { max-height: 18rem; overflow-y: auto; }
+.lista-transferencia { padding: var(--espaco-2); }
+#numeracao-conferir { flex-wrap: wrap; }

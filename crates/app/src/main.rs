@@ -159,6 +159,12 @@ fn main() {
             comandos::escolher_csv_produtos,
             comandos::conferir_importacao,
             comandos::importar_produtos,
+            comandos::exportar_empresas,
+            comandos::escolher_arquivo_empresas,
+            comandos::abrir_arquivo_empresas,
+            comandos::importar_empresas,
+            comandos::cancelar_importacao_empresas,
+            comandos::conferir_numeracao,
             comandos::desativar_produto,
             comandos::reativar_produto,
         ])

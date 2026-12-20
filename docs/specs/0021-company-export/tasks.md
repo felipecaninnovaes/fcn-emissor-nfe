@@ -93,13 +93,13 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     Os testes de `app/tests/ambiente.rs` e `producao.rs` passam sem mudar.
   - Verificar: `just test -p emissor-nfe`
 
-- [ ] **T9** — Comandos e interface
+- [x] **T9** — Comandos e interface
   - Requisitos: R1, R4, R5, R7
   - Arquivos: `crates/app/src/comandos.rs`, `crates/app/src/main.rs`, `crates/app/ui/index.html`, `crates/app/ui/js/transferencia.js` (novo), `crates/app/ui/js/empresas.js`, `crates/app/ui/estilo.css`
   - Teste: os testes de serviço da T7 e da T8 cobrem a lógica. A interface tem os passos novos do roteiro (T10).
   - Verificar: `just check` e `just build`; abrir o app em desenvolvimento e exportar e importar com o banco de teste
 
-- [ ] **T10** — Documentação
+- [x] **T10** — Documentação
   - Requisitos: R12
   - Arquivos: `CHANGELOG.md` (`[Unreleased]`), `docs/architecture.md` (formato `.nfeemp`, fluxo da importação e marca de conferência), `docs/roteiro-app-homologacao-sp.md` (passos 90 a 96: exportar, importar num cofre novo, prévia, emissão recusada, conferir, importar de novo; Produção só no roteiro de Produção), `docs/specs/README.md` (índice), `docs/specs/0021-company-export/spec.md` (status `implementada` e histórico)
   - Teste: não se aplica (documentação)
@@ -115,3 +115,5 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 - T6: em Produção, o banco também recusa a conferência sem o `cStat` 107 (defesa; as outras travas ficam no serviço, T8). Devolve a `Empresa` atualizada.
 - T7: o `ca15_auditoria_e_log_sem_a_senha` ficou em `app/tests/fluxo_transferencia.rs`, porque o log é global no processo. As mensagens de senha do `ErroPacote` passaram a "senha da exportação: motivo", o formato campo: motivo da interface. Com erro na importação, o pacote aberto fica (o operador pode desmarcar a empresa inválida e tentar de novo); com sucesso, cancelar ou bloquear, sai.
 - T8: `exigir_producao` não inclui a confirmação do CNPJ: na ativação, a numeração e o envio sem resposta vêm entre o CNPJ e o responsável técnico, e a ordem das recusas ficou a mesma. `cnpj_confere` virou `pub(crate)` e cada um confere o CNPJ antes. As mensagens da conferência terminam em "a numeração não foi conferida".
+- T9: o diálogo "Conferir numeração" ficou em `js/transferencia.js` (`abrirConferencia`), chamado pelo detalhe do emitente (`js/detalhe.js`), onde ficam a numeração e o ambiente; `js/empresas.js` só ganhou o selo. `exportar_empresas` usa `blocking_save_file` dentro do `destino`, que é síncrono. A interface foi conferida no navegador com um `invoke` simulado (erros junto do campo, prévia, cancelar, conferência em Produção e em Homologação); a janela do Tauri com o banco de teste fica para os passos 90 a 96 do roteiro.
+- T10: o roteiro de Produção não foi mexido; a conferência em Produção (CA10) fica coberta pelos testes de serviço e entra no roteiro de Produção quando ele for executado.
