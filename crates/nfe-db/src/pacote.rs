@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use nfe_core::Crt;
+
 use crate::cofre::{CabecalhoCofre, Cofre, ErroCofre};
-use crate::destinatarios::FormularioDestinatario;
-use crate::empresas::{Ambiente, FormularioEmpresa};
-use crate::produtos::FormularioProduto;
+use crate::destinatarios::{Destinatario, FormularioDestinatario};
+use crate::empresas::{Ambiente, Empresa, Endereco, FormularioEmpresa};
+use crate::produtos::{FormularioProduto, Produto};
 
 /// Começo de todo arquivo `.nfeemp`.
 pub const IDENTIFICADOR: &[u8; 10] = b"FCN-NFEEMP";
@@ -79,6 +81,113 @@ pub struct ProdutoExportado {
 pub struct DestinatarioExportado {
     pub formulario: FormularioDestinatario,
     pub ativo: bool,
+}
+
+/// Inverso de `nfe_core::decimal_e4`: décimos de milésimo em texto com vírgula, sem zeros à
+/// direita (`125000` → `"12,5"`, `100000` → `"10"`).
+pub fn texto_e4(valor: u64) -> String {
+    let inteira = valor / 10_000;
+    let fracao = valor % 10_000;
+    if fracao == 0 {
+        return inteira.to_string();
+    }
+    let casas = format!("{fracao:04}");
+    format!("{inteira},{}", casas.trim_end_matches('0'))
+}
+
+fn texto_e4_opcional(valor: Option<u32>) -> Option<String> {
+    valor.map(|v| texto_e4(u64::from(v)))
+}
+
+/// O emitente gravado como o formulário do cadastro, para a importação validar como o diálogo.
+pub fn formulario_empresa(e: &Empresa) -> FormularioEmpresa {
+    let Endereco {
+        logradouro,
+        numero,
+        complemento,
+        bairro,
+        codigo_municipio,
+        uf,
+        cep,
+        ..
+    } = &e.endereco;
+    FormularioEmpresa {
+        cnpj: e.cnpj.as_str().to_owned(),
+        razao_social: e.razao_social.clone(),
+        nome_fantasia: e.nome_fantasia.clone(),
+        logradouro: logradouro.clone(),
+        numero: numero.clone(),
+        complemento: complemento.clone(),
+        bairro: bairro.clone(),
+        codigo_municipio: codigo_municipio.as_str().to_owned(),
+        uf: uf.sigla().to_owned(),
+        cep: cep.as_str().to_owned(),
+        telefone: e.telefone.clone(),
+        email: e.email.clone(),
+        ie: e.ie.as_str().to_owned(),
+        crt: e.crt.codigo(),
+        aliquota_ibs_simples: texto_e4_opcional(e.p_ibs_sn_e4),
+        aliquota_cbs_simples: texto_e4_opcional(e.p_cbs_sn_e4),
+        credito_icms_simples: texto_e4_opcional(e.p_cred_sn_e4),
+        dispensa_ibs_cbs_simples: e.dispensa_ibs_cbs_sn,
+    }
+}
+
+/// O produto gravado como o formulário do cadastro. Vai o grupo de ICMS do `crt` atual do
+/// emitente, o mesmo que o diálogo grava (spec 0013, R8).
+pub fn formulario_produto(p: &Produto, crt: Crt) -> FormularioProduto {
+    let t = &p.tributacao;
+    let mut f = FormularioProduto {
+        codigo: p.codigo.clone(),
+        descricao: p.descricao.clone(),
+        ncm: p.ncm.as_str().to_owned(),
+        unidade: p.unidade.clone(),
+        preco: texto_e4(p.preco_e4),
+        atividade_simples: Some(p.atividade_simples.codigo().to_owned()),
+        origem: Some(t.origem.codigo().to_owned()),
+        cfop_interno: Some(t.cfop_interno.as_str().to_owned()),
+        cfop_interestadual: Some(t.cfop_interestadual.as_str().to_owned()),
+        c_benef: t.c_benef.as_ref().map(|c| c.as_str().to_owned()),
+        cst_ibs_cbs: Some(t.cst_ibs_cbs.codigo().to_owned()),
+        c_class_trib: Some(t.c_class_trib.as_str().to_owned()),
+        reducao_aliquota_ibs_cbs: texto_e4_opcional(t.p_red_aliq_e4),
+        informacoes_adicionais: p.informacoes_adicionais.clone(),
+        ..Default::default()
+    };
+    match crt {
+        Crt::RegimeNormal => {
+            if let Some(n) = &t.icms_normal {
+                f.cst_icms = Some(n.cst.codigo().to_owned());
+                f.aliquota_icms = texto_e4_opcional(n.p_icms_e4);
+                f.reducao_base = texto_e4_opcional(n.p_red_bc_e4);
+                f.percentual_diferido = texto_e4_opcional(n.p_dif_e4);
+            }
+        }
+        Crt::SimplesNacional | Crt::SimplesExcessoSublimite | Crt::Mei => {
+            f.csosn = t.csosn.map(|c| c.codigo().to_owned());
+        }
+    }
+    f
+}
+
+/// O destinatário gravado como o formulário do cadastro.
+pub fn formulario_destinatario(d: &Destinatario) -> FormularioDestinatario {
+    let e = &d.endereco;
+    FormularioDestinatario {
+        documento: d.documento.clone(),
+        nome: d.nome.clone(),
+        ind_ie_dest: d.ind_ie_dest,
+        ie: d.ie.as_ref().map(|ie| ie.as_str().to_owned()),
+        email: d.email.clone(),
+        telefone: d.telefone.clone(),
+        logradouro: e.logradouro.clone(),
+        numero: e.numero.clone(),
+        complemento: e.complemento.clone(),
+        bairro: e.bairro.clone(),
+        codigo_municipio: e.codigo_municipio.as_str().to_owned(),
+        uf: e.uf.sigla().to_owned(),
+        cep: e.cep.as_str().to_owned(),
+    }
 }
 
 /// Cada falha de abertura tem a sua mensagem (R4, CA5). As da senha falam da senha da exportação,
@@ -419,6 +528,140 @@ pub(crate) mod testes {
         let e = erro(bytes, SENHA).await;
         assert_eq!(e, ErroPacote::Conteudo);
         assert!(!e.to_string().contains("11222333000181"));
+    }
+
+    /// `texto_e4` é o inverso de `decimal_e4` (e de `aliquota_e4_opcional`).
+    #[test]
+    fn texto_e4_ida_e_volta() {
+        for (valor, texto) in [
+            (125_000, "12,5"),
+            (100_000, "10"),
+            (1, "0,0001"),
+            (499_000, "49,9"),
+            (123_456, "12,3456"),
+            (0, "0"),
+            (1_000_000, "100"),
+        ] {
+            assert_eq!(texto_e4(valor), texto, "{valor}");
+            if valor > 0 {
+                assert_eq!(nfe_core::decimal_e4("x", texto, 4).unwrap(), valor, "{texto}");
+            }
+            assert_eq!(
+                nfe_core::aliquota_e4_opcional("x", texto).unwrap(),
+                u32::try_from(valor).ok().filter(|v| *v <= 1_000_000),
+                "{texto}"
+            );
+        }
+    }
+
+    /// Produto gravado → formulário → produto: o mesmo `NovoProduto`, com todos os CSOSN, todos os
+    /// CST do ICMS (com os percentuais que cada um pede) e todos os CST do IBS/CBS.
+    #[tokio::test]
+    async fn produto_ida_e_volta_com_toda_a_tributacao() {
+        use nfe_core::{Csosn, CstIbsCbs, CstIcms, Exigencia, Origem};
+
+        use crate::Banco;
+        use crate::empresas::NovaEmpresa;
+        use crate::produtos::NovoProduto;
+
+        let banco = Banco::em_memoria().await.unwrap();
+        let empresa = banco
+            .cadastrar_empresa(&NovaEmpresa::de_formulario(pacote().empresas[0].emitente.clone()).unwrap())
+            .await
+            .unwrap();
+        let mut formularios = Vec::new();
+        for (i, cst_ibs) in CstIbsCbs::TODAS.iter().enumerate() {
+            let base = FormularioProduto {
+                codigo: format!("IBS{i}"),
+                descricao: "Relé auxiliar".into(),
+                ncm: "85364900".into(),
+                unidade: "PÇ".into(),
+                preco: "12,3456".into(),
+                atividade_simples: Some("02".into()),
+                origem: Some(Origem::TODAS[i + 1].codigo().into()),
+                cfop_interno: Some("5405".into()),
+                cfop_interestadual: Some("6108".into()),
+                c_benef: Some("SP123456".into()),
+                cst_ibs_cbs: Some(cst_ibs.codigo().into()),
+                c_class_trib: Some(format!("{}001", cst_ibs.codigo())),
+                reducao_aliquota_ibs_cbs: cst_ibs.exige_reducao().then(|| "60".into()),
+                informacoes_adicionais: Some("Garantia de 90 dias".into()),
+                ..Default::default()
+            };
+            formularios.push((Crt::SimplesNacional, base));
+        }
+        for csosn in Csosn::TODAS {
+            let f = FormularioProduto {
+                codigo: format!("CSOSN{}", csosn.codigo()),
+                csosn: Some(csosn.codigo().into()),
+                ..formularios[0].1.clone()
+            };
+            formularios.push((Crt::SimplesNacional, f));
+        }
+        let pct = |e: Exigencia, v: &str| (e != Exigencia::NaoUsa).then(|| v.to_owned());
+        for cst in CstIcms::TODAS {
+            let f = FormularioProduto {
+                codigo: format!("CST{}", cst.codigo()),
+                cst_icms: Some(cst.codigo().into()),
+                aliquota_icms: pct(cst.aliquota(), "18"),
+                reducao_base: pct(cst.reducao(), "33,33"),
+                percentual_diferido: pct(cst.diferimento(), "66,6667"),
+                ..formularios[0].1.clone()
+            };
+            formularios.push((Crt::RegimeNormal, f));
+        }
+        for (crt, f) in formularios {
+            let novo = NovoProduto::de_formulario(f.clone(), crt).unwrap();
+            let gravado = banco.cadastrar_produto(empresa.id, &novo).await.unwrap();
+            let volta = NovoProduto::de_formulario(formulario_produto(&gravado, crt), crt).unwrap();
+            assert_eq!(volta, novo, "{}", f.codigo);
+        }
+    }
+
+    /// Emitente e destinatário gravados → formulário → os mesmos dados validados.
+    #[tokio::test]
+    async fn empresa_e_destinatario_ida_e_volta() {
+        use crate::Banco;
+        use crate::destinatarios::NovoDestinatario;
+        use crate::empresas::NovaEmpresa;
+
+        let banco = Banco::em_memoria().await.unwrap();
+        let formulario = FormularioEmpresa {
+            nome_fantasia: Some("Sigilo".into()),
+            complemento: Some("Sala 2".into()),
+            telefone: Some("(11) 3333-4444".into()),
+            email: Some("fiscal@exemplo.com.br".into()),
+            aliquota_ibs_simples: Some("0,1".into()),
+            aliquota_cbs_simples: Some("0,9".into()),
+            credito_icms_simples: Some("1,25".into()),
+            dispensa_ibs_cbs_simples: true,
+            ..pacote().empresas[0].emitente.clone()
+        };
+        let nova = NovaEmpresa::de_formulario(formulario).unwrap();
+        let empresa = banco.cadastrar_empresa(&nova).await.unwrap();
+        assert_eq!(NovaEmpresa::de_formulario(formulario_empresa(&empresa)).unwrap(), nova);
+
+        let dest = NovoDestinatario::de_formulario(FormularioDestinatario {
+            documento: "11.222.333/0001-81".into(),
+            nome: "Cliente & Cia".into(),
+            ind_ie_dest: 1,
+            ie: Some("110.042.490.114".into()),
+            email: Some("compras@cliente.com.br".into()),
+            telefone: Some("11999998888".into()),
+            logradouro: "Avenida Paulista".into(),
+            numero: "1000".into(),
+            complemento: Some("Andar 5".into()),
+            bairro: "Bela Vista".into(),
+            codigo_municipio: "3550308".into(),
+            uf: "SP".into(),
+            cep: "01310-100".into(),
+        })
+        .unwrap();
+        let gravado = banco.cadastrar_destinatario(empresa.id, &dest).await.unwrap();
+        assert_eq!(
+            NovoDestinatario::de_formulario(formulario_destinatario(&gravado)).unwrap(),
+            dest
+        );
     }
 
     fn arquivo_com_cabecalho(cofre: &Cofre, cab: &CabecalhoCofre) -> Vec<u8> {

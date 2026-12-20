@@ -13,7 +13,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     O pacote dos testes é um `Pacote` mínimo montado à mão.
   - Verificar: `just test -p nfe-db pacote`
 
-- [ ] **T2** — Conteúdo do pacote e exportação pelo banco
+- [x] **T2** — Conteúdo do pacote e exportação pelo banco
   - Requisitos: R2
   - Arquivos: `crates/nfe-db/src/pacote.rs` (`texto_e4`, conversões para formulário), `crates/nfe-db/src/transferencia.rs` (novo; `Banco::pacote_de`), `crates/nfe-db/src/lib.rs`, `crates/nfe-db/tests/transferencia.rs` (novo)
   - Teste:
@@ -108,3 +108,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 ## Notas de desvio
 <!-- T#: o que mudou em relação ao plano e por quê -->
 - T1: além dos testes da lista, `ca5_byte_trocado_no_sha`, `ca5_truncado`, `cabecalho_com_custo_forjado` e `conteudo_que_nao_e_pacote` (JSON inválido sai como `ErroPacote::Conteudo`, sem o conteúdo na mensagem).
+- T2: `pacote_de` recusa a lista vazia e ignora o id repetido; o teste `empresa_e_destinatario_ida_e_volta` cobre as outras duas conversões.

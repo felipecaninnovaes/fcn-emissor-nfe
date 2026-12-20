@@ -19,6 +19,7 @@ pub mod numeracao;
 pub mod pacote;
 pub mod produtos;
 pub mod responsavel;
+pub mod transferencia;
 
 use std::str::FromStr;
 
