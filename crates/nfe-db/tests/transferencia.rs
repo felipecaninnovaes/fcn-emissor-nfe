@@ -468,3 +468,148 @@ async fn ca14_importar_duas_vezes_nao_duplica() {
             .all(|e| e.conferir_numeracao)
     );
 }
+
+/// CA13: um NCM inválido num produto da segunda empresa desfaz tudo, e a mensagem cita a empresa
+/// e o código do produto.
+#[tokio::test]
+async fn ca13_ncm_invalido_na_segunda_desfaz_tudo() {
+    let (origem, a, b) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    origem.cadastrar_produto(b, &produto("XYZ", "1")).await.unwrap();
+    let mut pacote = origem.pacote_de(&[a, b]).await.unwrap();
+    pacote.empresas[1].produtos[0].formulario.ncm = "1234".into();
+
+    let destino = Banco::em_memoria().await.unwrap();
+    let erro = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap_err();
+    let mensagem = erro.to_string();
+    assert!(
+        mensagem.starts_with("empresa 12.ABC.345/01DE-35 (EMPRESA TESTE LTDA), produto XYZ: NCM"),
+        "{mensagem}"
+    );
+    assert_eq!(contagens(&destino).await, (0, 0, 0));
+    assert!(destino.auditoria(10).await.unwrap().is_empty());
+}
+
+/// R10: o código repetido dentro da mesma empresa é recusado, sem gravar nada.
+#[tokio::test]
+async fn codigo_repetido_dentro_da_empresa() {
+    let (origem, a, _) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    let mut pacote = pacote_de(&origem, a).await;
+    pacote.empresas[0].produtos[1].formulario.codigo = " A ".into();
+    let destino = Banco::em_memoria().await.unwrap();
+    let erro = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap_err();
+    assert!(
+        erro.to_string().contains("produto A: código repetido no arquivo"),
+        "{erro}"
+    );
+    assert_eq!(contagens(&destino).await, (0, 0, 0));
+}
+
+/// R10: o destinatário inválido cita o documento.
+#[tokio::test]
+async fn destinatario_invalido_cita_o_documento() {
+    let (origem, a, _) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    let mut pacote = pacote_de(&origem, a).await;
+    pacote.empresas[0].destinatarios[0].formulario.codigo_municipio = "9999999".into();
+    let documento = pacote.empresas[0].destinatarios[0].formulario.documento.clone();
+    let destino = Banco::em_memoria().await.unwrap();
+    let erro = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap_err();
+    assert!(
+        erro.to_string().starts_with(&format!(
+            "empresa 11.222.333/0001-81 (EMPRESA TESTE LTDA), destinatário {documento}: "
+        )),
+        "{erro}"
+    );
+    // O emitente inválido também é citado.
+    let mut pacote = pacote_de(&origem, a).await;
+    pacote.empresas[0].emitente.ie = "123".into();
+    let erro = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap_err();
+    assert!(erro.to_string().contains(", emitente: "), "{erro}");
+    assert_eq!(contagens(&destino).await, (0, 0, 0));
+}
+
+/// R11: um `empresa_importada` por empresa, com as contagens; só as marcadas são gravadas.
+#[tokio::test]
+async fn audita_empresa_importada_com_as_contagens() {
+    let (origem, a, b) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    let pacote = origem.pacote_de(&[a, b]).await.unwrap();
+
+    let destino = Banco::em_memoria().await.unwrap();
+    // Só a primeira marcada.
+    destino
+        .importar_empresas(&pacote, &["11.222.333/0001-81".into()])
+        .await
+        .unwrap();
+    assert_eq!(contagens(&destino).await, (1, 3, 2));
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let importadas: Vec<_> = destino
+        .auditoria(100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.1 == "empresa_importada")
+        .map(|r| r.3.unwrap())
+        .collect();
+    assert_eq!(
+        importadas,
+        [
+            "criada; 0 produtos, 0 destinatários",
+            "atualizada; 3 produtos, 2 destinatários",
+            "criada; 3 produtos, 2 destinatários"
+        ]
+    );
+    // CNPJ fora do arquivo e nenhuma marcada são recusados.
+    assert!(
+        destino
+            .importar_empresas(&pacote, &["11.444.777/0001-61".into()])
+            .await
+            .is_err()
+    );
+    assert!(destino.importar_empresas(&pacote, &[]).await.is_err());
+}
+
+/// Restrição de desempenho: 5 empresas com 10.000 produtos em menos de 10 s (rodar à mão em
+/// release: `cargo test --release -p nfe-db --test transferencia -- --ignored`).
+#[tokio::test]
+#[ignore]
+async fn desempenho_5_empresas_10_mil_produtos() {
+    let (origem, a, _) = banco_com_empresas().await;
+    let mut pacote = pacote_de(&origem, a).await;
+    let modelo = nfe_db::pacote::ProdutoExportado {
+        formulario: formulario_produto(),
+        ativo: true,
+    };
+    let base = pacote.empresas[0].clone();
+    pacote.empresas.clear();
+    for (i, cnpj) in [
+        "11222333000181",
+        "11444777000161",
+        "12ABC34501DE35",
+        "34028316000103",
+        "60701190000104",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut e = base.clone();
+        e.emitente.cnpj = cnpj.into();
+        e.produtos = (0..2_000)
+            .map(|n| {
+                let mut p = modelo.clone();
+                p.formulario.codigo = format!("{i}-{n}");
+                p
+            })
+            .collect();
+        pacote.empresas.push(e);
+    }
+    let destino = Banco::em_memoria().await.unwrap();
+    let inicio = std::time::Instant::now();
+    destino.previa_importacao(&pacote).await.unwrap();
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let tempo = inicio.elapsed();
+    assert_eq!(contagens(&destino).await.1, 10_000);
+    assert!(tempo < std::time::Duration::from_secs(10), "{tempo:?}");
+}

@@ -46,7 +46,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     Os testes atuais de `produtos.rs` passam sem mudar.
   - Verificar: `just test -p nfe-db`
 
-- [ ] **T5** — Tudo ou nada e mensagens por empresa e item
+- [x] **T5** — Tudo ou nada e mensagens por empresa e item
   - Requisitos: R10, R11 (auditoria da importação)
   - Arquivos: `crates/nfe-db/src/transferencia.rs`, `crates/nfe-db/tests/transferencia.rs`
   - Teste:
@@ -111,3 +111,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 - T2: `pacote_de` recusa a lista vazia e ignora o id repetido; o teste `empresa_e_destinatario_ida_e_volta` cobre as outras duas conversões.
 - T3: a importação de empresa que já existe fica recusada até a T4. `inserir_empresa_em` não audita (o cadastro audita `empresa_cadastrada`, a importação `empresa_importada`); `id_pelo_cnpj` é usada pela prévia e pela importação.
 - T4: sem data no arquivo e com a alíquota informada, a data das alíquotas é a da importação. Na empresa que já existe, a situação de cada item vem do arquivo (sem registro próprio de desativação na auditoria; fica o `produto_editado`/`destinatario_editado`).
+- T5: o comportamento entrou com a T3 (validação antes da transação); a T5 só acrescenta os testes. O de desempenho levou 2,3 s em debug.
