@@ -210,6 +210,10 @@ pub enum ErroPacote {
     SenhaCurta,
     #[error("senha da exportação: fácil de adivinhar (só números, sequência ou palavra comum); use uma frase")]
     SenhaFraca,
+    /// A senha da exportação abre o cofre desta máquina: quem recebesse o arquivo e a senha
+    /// poderia abrir o banco inteiro, com os certificados.
+    #[error("senha da exportação: não pode ser a senha mestra; use outra frase")]
+    SenhaMestra,
     /// O JSON decifrado não é o que esta versão lê. A mensagem não leva o conteúdo.
     #[error("o conteúdo do arquivo não é válido para esta versão do app")]
     Conteudo,
@@ -232,15 +236,21 @@ fn contexto(cabecalho_json: &[u8]) -> Result<String, ErroPacote> {
     Ok(format!("{CONTEXTO}{cabecalho}"))
 }
 
-/// Cifra o pacote com a senha da exportação (Argon2id com os parâmetros do cofre). A derivação
-/// roda fora do executor, como a abertura do cofre.
-pub async fn gravar(pacote: &Pacote, senha: String) -> Result<Vec<u8>, ErroPacote> {
+/// Cifra o pacote com a senha da exportação (Argon2id com os parâmetros do cofre). Recusa a senha
+/// que abre o cofre `mestra` (a senha mestra desta máquina). As derivações rodam fora do executor,
+/// como a abertura do cofre.
+pub async fn gravar(pacote: &Pacote, senha: String, mestra: &CabecalhoCofre) -> Result<Vec<u8>, ErroPacote> {
     // Assume o buffer da senha: zerado quando a derivação terminar.
     let senha = Zeroizing::new(senha);
-    let (cofre, _) = tokio::task::spawn_blocking(move || Cofre::criar(&senha))
-        .await
-        .map_err(|e| ErroPacote::Interno(e.to_string()))?
-        .map_err(erro_ao_criar)?;
+    let mestra = mestra.clone();
+    let (cofre, _) = tokio::task::spawn_blocking(move || {
+        if Cofre::abrir(&senha, &mestra).is_ok() {
+            return Err(ErroPacote::SenhaMestra);
+        }
+        Cofre::criar(&senha).map_err(erro_ao_criar)
+    })
+    .await
+    .map_err(|e| ErroPacote::Interno(e.to_string()))??;
     gravar_com(pacote, &cofre)
 }
 
@@ -367,6 +377,11 @@ pub(crate) mod testes {
         gravar_com(&pacote(), &cofre).unwrap()
     }
 
+    /// Cabeçalho de um cofre com outra senha mestra.
+    fn mestra() -> CabecalhoCofre {
+        cofre_rapido("senha-mestra-do-cofre").1
+    }
+
     fn contem(bytes: &[u8], trecho: &str) -> bool {
         bytes.windows(trecho.len()).any(|w| w == trecho.as_bytes())
     }
@@ -383,7 +398,7 @@ pub(crate) mod testes {
     /// CA3: começa com o identificador e nada do cadastro aparece em claro.
     #[tokio::test]
     async fn ca3_identificador_e_nada_em_claro() {
-        let bytes = gravar(&pacote(), SENHA.into()).await.unwrap();
+        let bytes = gravar(&pacote(), SENHA.into(), &mestra()).await.unwrap();
         assert!(bytes.starts_with(b"FCN-NFEEMP"));
         assert_eq!(&bytes[10..12], &VERSAO.to_be_bytes());
         for trecho in [
@@ -409,7 +424,7 @@ pub(crate) mod testes {
     /// CA4: a regra do tamanho do cofre, com a mensagem da senha da exportação.
     #[tokio::test]
     async fn ca4_senha_curta() {
-        let e = gravar(&pacote(), "abc-12345".into()).await.unwrap_err();
+        let e = gravar(&pacote(), "abc-12345".into(), &mestra()).await.unwrap_err();
         assert_eq!(e, ErroPacote::SenhaCurta);
         assert!(e.to_string().starts_with("senha da exportação"), "{e}");
     }
@@ -418,11 +433,20 @@ pub(crate) mod testes {
     #[tokio::test]
     async fn ca4_senha_previsivel() {
         for fraca in ["1234567890", "Senha@2026", "empresa2026"] {
-            let e = gravar(&pacote(), fraca.into()).await.unwrap_err();
+            let e = gravar(&pacote(), fraca.into(), &mestra()).await.unwrap_err();
             assert_eq!(e, ErroPacote::SenhaFraca, "{fraca}");
             assert!(e.to_string().contains("senha da exportação"), "{e}");
             assert!(!e.to_string().contains("mestra"), "{e}");
         }
+    }
+
+    /// A senha mestra não serve de senha da exportação, nem com as regras do cofre cumpridas.
+    #[tokio::test]
+    async fn senha_mestra_recusada() {
+        let (_, cabecalho) = cofre_rapido(SENHA);
+        let e = gravar(&pacote(), SENHA.into(), &cabecalho).await.unwrap_err();
+        assert_eq!(e, ErroPacote::SenhaMestra);
+        assert!(e.to_string().starts_with("senha da exportação: "), "{e}");
     }
 
     /// CA5: senha errada.

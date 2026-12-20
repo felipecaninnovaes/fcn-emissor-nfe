@@ -5,7 +5,7 @@ Todas as mudanças relevantes para usuários deste projeto. Formato baseado em [
 ## [Unreleased]
 
 ### Added
-- Exportar e importar empresas entre computadores: "Exportar empresas…" na tela Emitentes grava um arquivo `.nfeemp` com os emitentes marcados, os produtos e os destinatários (ativos e inativos, com a tributação) e a numeração de cada ambiente, cifrado com uma senha da exportação própria (as regras da senha mestra; a senha mestra nunca é usada). O arquivo não leva notas, certificados nem o responsável técnico. "Importar empresas…" abre o arquivo com essa senha e mostra uma prévia com cada empresa como **nova** ou **já existe**:
+- Exportar e importar empresas entre computadores: "Exportar empresas…" na tela Emitentes grava um arquivo `.nfeemp` com os emitentes marcados, os produtos e os destinatários (ativos e inativos, com a tributação) e a numeração de cada ambiente, cifrado com uma senha da exportação própria, com as regras da senha mestra; a própria senha mestra é recusada. O arquivo não leva notas, certificados nem o responsável técnico. "Importar empresas…" abre o arquivo com essa senha e mostra uma prévia com cada empresa como **nova** ou **já existe**:
   - a nova entra no ambiente que tinha na origem, com a numeração do arquivo;
   - a que já existe tem os dados, os produtos (pelo código) e os destinatários (pelo documento) atualizados, sem mudar o ambiente, a numeração, os certificados nem as notas daqui, e volta ativa se estava desativada.
 

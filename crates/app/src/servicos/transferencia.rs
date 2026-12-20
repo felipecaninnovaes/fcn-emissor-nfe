@@ -81,7 +81,9 @@ where
     }
     let banco = &sessao.banco;
     let pacote = banco.pacote_de(ids).await.map_err(texto)?;
-    let bytes = pacote::gravar(&pacote, senha.to_string()).await.map_err(texto)?;
+    let bytes = pacote::gravar(&pacote, senha.to_string(), sessao.cofre.cabecalho())
+        .await
+        .map_err(texto)?;
     let Some(caminho) = destino(&nome_sugerido(chrono::Local::now().date_naive())) else {
         return Ok(false);
     };

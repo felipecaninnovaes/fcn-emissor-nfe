@@ -128,6 +128,24 @@ async fn ca2_sem_empresa_ou_confirmacao_diferente_nao_chama_o_destino() {
     assert_eq!(erro, emissor_nfe::estado::COFRE_BLOQUEADO);
 }
 
+/// A senha mestra não serve de senha da exportação: quem recebe o arquivo e a senha poderia abrir o
+/// cofre desta máquina. Recusa antes do seletor, junto do campo da senha, e nada é gravado.
+#[tokio::test]
+async fn senha_mestra_recusada_na_exportacao() {
+    let c = cenario("transf-mestra").await;
+    let antes = retrato(&c.estado).await;
+    let erro = transferencia::exportar(&c.estado, &[c.empresa], SENHA.into(), SENHA.into(), |_| {
+        panic!("o seletor não podia abrir")
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(
+        erro,
+        "senha da exportação: não pode ser a senha mestra; use outra frase"
+    );
+    assert_eq!(retrato(&c.estado).await, antes);
+}
+
 /// CA3: o arquivo gravado não abre com a senha mestra, só com a da exportação.
 #[tokio::test]
 async fn ca3_arquivo_gravado_nao_abre_com_a_senha_mestra() {
