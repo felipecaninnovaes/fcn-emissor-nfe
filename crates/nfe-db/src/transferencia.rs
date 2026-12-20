@@ -1,13 +1,203 @@
 //! Exportação e importação de empresas entre máquinas (spec 0021; ADR 0015): o pacote de uma ou
 //! mais empresas, a prévia e a gravação da importação, e a conferência da numeração.
 
+use std::collections::HashSet;
+
+use serde::Serialize;
 use sqlx::Row;
 
+use nfe_core::{Cnpj, ErroCadastro};
+
+use crate::destinatarios::{NovoDestinatario, inserir_destinatario_em};
+use crate::empresas::{Ambiente, NovaEmpresa, id_pelo_cnpj, inserir_empresa_em};
+use crate::numeracao::{NUMERO_MAXIMO, Numeracao, SERIE_MAXIMA, gravar_numeracao};
 use crate::pacote::{
     DestinatarioExportado, EmpresaExportada, NumeracaoExportada, Pacote, ProdutoExportado, formulario_destinatario,
     formulario_empresa, formulario_produto,
 };
-use crate::{Banco, ErroBanco, Resultado};
+use crate::produtos::{NovoProduto, inserir_produto_em};
+use crate::{Banco, ErroBanco, Resultado, agora, auditar_em};
+
+/// Motivo da recusa da emissão pelo emitente marcado (R6).
+pub const MENSAGEM_CONFERIR_NUMERACAO: &str = "confira a numeração deste emitente antes de emitir: ele foi importado de \
+     outra máquina, que pode ter emitido números depois da exportação";
+
+/// Uma linha da prévia da importação (R5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemPrevia {
+    /// Sem máscara: é a chave que o "Importar" devolve.
+    pub cnpj: String,
+    pub razao_social: String,
+    pub ambiente: Ambiente,
+    pub produtos: usize,
+    pub destinatarios: usize,
+    /// O CNPJ já tem cadastro neste computador, ativo ou desativado.
+    pub ja_existe: bool,
+}
+
+/// O que a importação fez com uma empresa (R11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Importada {
+    pub cnpj: String,
+    pub criada: bool,
+    pub produtos: usize,
+    pub destinatarios: usize,
+}
+
+/// O emitente tem a marca de conferência da numeração?
+pub(crate) async fn conferir_pendente(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    empresa_id: i64,
+) -> Resultado<bool> {
+    Ok(sqlx::query("SELECT conferir_numeracao FROM empresa WHERE id = ?")
+        .bind(empresa_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(ErroBanco::NaoEncontrado("empresa"))?
+        .get(0))
+}
+
+/// O CNPJ do emitente do arquivo, sem máscara; inválido cita a posição da empresa no arquivo.
+fn cnpj_do_arquivo(posicao: usize, e: &EmpresaExportada) -> Resultado<Cnpj> {
+    Cnpj::parse(&e.emitente.cnpj).map_err(|erro| {
+        ErroBanco::Regra(format!(
+            "empresa {} do arquivo ({}), emitente: CNPJ: {erro}",
+            posicao + 1,
+            e.emitente.razao_social.trim()
+        ))
+    })
+}
+
+/// Uma empresa do arquivo já conferida com as regras do cadastro, pronta para gravar.
+struct Validada<'a> {
+    origem: &'a EmpresaExportada,
+    nova: NovaEmpresa,
+    numeracoes: Vec<(Ambiente, Numeracao)>,
+    produtos: Vec<(NovoProduto, bool)>,
+    destinatarios: Vec<(NovoDestinatario, bool)>,
+}
+
+/// Confere uma empresa do arquivo com as validações do cadastro (R10). O erro diz a empresa e o
+/// item: `empresa 11.222.333/0001-81 (Razão), produto ABC: NCM: motivo`.
+fn validar<'a>(cnpj: &Cnpj, e: &'a EmpresaExportada) -> Resultado<Validada<'a>> {
+    let quem = format!("empresa {cnpj} ({})", e.emitente.razao_social.trim());
+    let falha = |item: String, erro: ErroCadastro| ErroBanco::Regra(format!("{quem}, {item}: {erro}"));
+    let nova = NovaEmpresa::de_formulario(e.emitente.clone()).map_err(|erro| falha("emitente".into(), erro))?;
+    for (data, campo) in [
+        (&e.aliquotas_sn_alteradas_em, "data das alíquotas do Simples"),
+        (&e.p_cred_sn_alterado_em, "data do crédito do ICMS no Simples"),
+    ] {
+        if let Some(d) = data
+            && chrono::DateTime::parse_from_rfc3339(d).is_err()
+        {
+            return Err(ErroBanco::Regra(format!("{quem}, emitente: {campo}: data inválida")));
+        }
+    }
+    let mut ambientes = HashSet::new();
+    let mut numeracoes = Vec::new();
+    for n in &e.numeracoes {
+        if !ambientes.insert(n.ambiente) {
+            return Err(ErroBanco::Regra(format!(
+                "{quem}, numeração: {} repetida no arquivo",
+                n.ambiente.nome()
+            )));
+        }
+        if n.serie > SERIE_MAXIMA || !(1..=NUMERO_MAXIMO).contains(&n.proximo_numero) {
+            return Err(ErroBanco::Regra(format!(
+                "{quem}, numeração de {}: série {} ou número {} fora da faixa",
+                n.ambiente.nome(),
+                n.serie,
+                n.proximo_numero
+            )));
+        }
+        numeracoes.push((
+            n.ambiente,
+            Numeracao {
+                serie: n.serie,
+                proximo_numero: n.proximo_numero,
+            },
+        ));
+    }
+    let mut codigos = HashSet::new();
+    let mut produtos = Vec::with_capacity(e.produtos.len());
+    for p in &e.produtos {
+        let codigo = p.formulario.codigo.trim();
+        let novo = NovoProduto::de_formulario(p.formulario.clone(), nova.crt)
+            .map_err(|erro| falha(format!("produto {codigo}"), erro))?;
+        if !codigos.insert(novo.codigo.clone()) {
+            return Err(ErroBanco::Regra(format!(
+                "{quem}, produto {codigo}: código repetido no arquivo"
+            )));
+        }
+        produtos.push((novo, p.ativo));
+    }
+    let mut documentos = HashSet::new();
+    let mut destinatarios = Vec::with_capacity(e.destinatarios.len());
+    for d in &e.destinatarios {
+        let documento = d.formulario.documento.trim();
+        let novo = NovoDestinatario::de_formulario(d.formulario.clone())
+            .map_err(|erro| falha(format!("destinatário {documento}"), erro))?;
+        if !documentos.insert(novo.documento.as_str().to_owned()) {
+            return Err(ErroBanco::Regra(format!(
+                "{quem}, destinatário {documento}: documento repetido no arquivo"
+            )));
+        }
+        destinatarios.push((novo, d.ativo));
+    }
+    Ok(Validada {
+        origem: e,
+        nova,
+        numeracoes,
+        produtos,
+        destinatarios,
+    })
+}
+
+/// Os CNPJs do arquivo, na ordem, sem máscara. Recusa o arquivo sem empresas e o CNPJ repetido.
+fn cnpjs_do_pacote(pacote: &Pacote) -> Resultado<Vec<Cnpj>> {
+    if pacote.empresas.is_empty() {
+        return Err(ErroBanco::Regra("o arquivo não tem empresas".into()));
+    }
+    let mut vistos = HashSet::new();
+    pacote
+        .empresas
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let cnpj = cnpj_do_arquivo(i, e)?;
+            if !vistos.insert(cnpj.as_str().to_owned()) {
+                return Err(ErroBanco::Regra(format!(
+                    "a empresa {cnpj} aparece mais de uma vez no arquivo"
+                )));
+            }
+            Ok(cnpj)
+        })
+        .collect()
+}
+
+/// Item criado pela importação, para gravar a situação do arquivo.
+#[derive(Clone, Copy)]
+enum Item {
+    Produto(i64),
+    Destinatario(i64),
+}
+
+/// Grava a situação (`ativo`) do item.
+async fn definir_ativo(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, item: Item, ativo: bool) -> Resultado<()> {
+    let (sql, id) = match item {
+        Item::Produto(id) => ("UPDATE produto SET ativo = ?, atualizado_em = ? WHERE id = ?", id),
+        Item::Destinatario(id) => ("UPDATE destinatario SET ativo = ?, atualizado_em = ? WHERE id = ?", id),
+    };
+    sqlx::query(sql)
+        .bind(ativo)
+        .bind(agora())
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
 
 impl Banco {
     /// O pacote das empresas `ids` (R2): o emitente, a numeração gravada de cada ambiente e todos
@@ -16,7 +206,7 @@ impl Banco {
         if ids.is_empty() {
             return Err(ErroBanco::Regra("marque pelo menos uma empresa".into()));
         }
-        let mut vistos = std::collections::HashSet::new();
+        let mut vistos = HashSet::new();
         let mut empresas = Vec::new();
         for &id in ids.iter().filter(|id| vistos.insert(**id)) {
             let empresa = self.empresa(id).await?;
@@ -70,5 +260,105 @@ impl Banco {
             });
         }
         Ok(Pacote { empresas })
+    }
+
+    /// A prévia do arquivo aberto (R5): cada empresa com as contagens e se já existe aqui.
+    pub async fn previa_importacao(&self, pacote: &Pacote) -> Resultado<Vec<ItemPrevia>> {
+        let cnpjs = cnpjs_do_pacote(pacote)?;
+        let mut itens = Vec::with_capacity(cnpjs.len());
+        for (cnpj, e) in cnpjs.iter().zip(&pacote.empresas) {
+            itens.push(ItemPrevia {
+                cnpj: cnpj.as_str().to_owned(),
+                razao_social: e.emitente.razao_social.trim().to_owned(),
+                ambiente: e.ambiente,
+                produtos: e.produtos.len(),
+                destinatarios: e.destinatarios.len(),
+                ja_existe: id_pelo_cnpj(self.pool(), cnpj).await?.is_some(),
+            });
+        }
+        Ok(itens)
+    }
+
+    /// Importa as empresas `cnpjs` do pacote (R6, R9, R10). Primeiro confere tudo com as regras do
+    /// cadastro, sem gravar; depois grava tudo numa transação só. Um item inválido recusa a
+    /// importação inteira, com a empresa e o item na mensagem.
+    pub async fn importar_empresas(&self, pacote: &Pacote, cnpjs: &[String]) -> Resultado<Vec<Importada>> {
+        let todos = cnpjs_do_pacote(pacote)?;
+        let mut marcados = HashSet::new();
+        for c in cnpjs {
+            let cnpj = Cnpj::parse(c).map_err(|e| ErroBanco::Regra(format!("CNPJ marcado: {e}")))?;
+            if !todos.contains(&cnpj) {
+                return Err(ErroBanco::Regra(format!("a empresa {cnpj} não está no arquivo")));
+            }
+            marcados.insert(cnpj);
+        }
+        if marcados.is_empty() {
+            return Err(ErroBanco::Regra("marque pelo menos uma empresa".into()));
+        }
+        let validadas = todos
+            .iter()
+            .zip(&pacote.empresas)
+            .filter(|(cnpj, _)| marcados.contains(*cnpj))
+            .map(|(cnpj, e)| validar(cnpj, e))
+            .collect::<Resultado<Vec<_>>>()?;
+
+        let mut tx = self.transacao().await?;
+        let mut importadas = Vec::with_capacity(validadas.len());
+        for v in &validadas {
+            let cnpj = &v.nova.cnpj;
+            if let Some(_existente) = id_pelo_cnpj(&mut *tx, cnpj).await? {
+                return Err(ErroBanco::Regra(format!(
+                    "a empresa {cnpj} já está cadastrada neste computador"
+                )));
+            }
+            let id = self.importar_nova(&mut tx, v).await?;
+            let detalhe = format!(
+                "criada; {} produtos, {} destinatários",
+                v.produtos.len(),
+                v.destinatarios.len()
+            );
+            auditar_em(&mut tx, "empresa_importada", id, &detalhe).await?;
+            importadas.push(Importada {
+                cnpj: cnpj.as_str().to_owned(),
+                criada: true,
+                produtos: v.produtos.len(),
+                destinatarios: v.destinatarios.len(),
+            });
+        }
+        tx.commit().await?;
+        Ok(importadas)
+    }
+
+    /// Empresa nova (R6): no ambiente e com as datas do arquivo, a numeração de cada ambiente, os
+    /// produtos e os destinatários com a situação de cada um, e a marca de conferência.
+    async fn importar_nova(&self, tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, v: &Validada<'_>) -> Resultado<i64> {
+        let id = inserir_empresa_em(
+            tx,
+            &v.nova,
+            v.origem.ambiente,
+            v.origem.aliquotas_sn_alteradas_em.as_deref(),
+            v.origem.p_cred_sn_alterado_em.as_deref(),
+        )
+        .await?;
+        sqlx::query("UPDATE empresa SET conferir_numeracao = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        for (ambiente, n) in &v.numeracoes {
+            gravar_numeracao(tx, id, *ambiente, *n).await?;
+        }
+        for (p, ativo) in &v.produtos {
+            let pid = inserir_produto_em(tx, id, p).await?;
+            if !ativo {
+                definir_ativo(tx, Item::Produto(pid), false).await?;
+            }
+        }
+        for (d, ativo) in &v.destinatarios {
+            let did = inserir_destinatario_em(tx, id, d).await?;
+            if !ativo {
+                definir_ativo(tx, Item::Destinatario(did), false).await?;
+            }
+        }
+        Ok(id)
     }
 }

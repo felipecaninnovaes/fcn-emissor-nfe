@@ -71,6 +71,10 @@ const PUBLICADAS: &[(i64, &str)] = &[
         15,
         "4742e06b5538ec8ed3b6cf8c16c80d128f1e59d214f1ca9d01749af763fe679bfd90a9b499bd15d5c0e06e5a351b0f69",
     ),
+    (
+        16,
+        "76d218d2885af6d4f4e567ed9752a116ce71a5e0333de61f591e0499493a8ea0cd1fb75cc508347a8f32821d2efa3931",
+    ),
 ];
 
 #[test]

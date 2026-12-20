@@ -133,6 +133,9 @@ pub struct Empresa {
     pub p_cred_sn_alterado_em: Option<String>,
     /// Emitir sem o grupo IBS/CBS durante a dispensa do Simples (spec 0015, R1).
     pub dispensa_ibs_cbs_sn: bool,
+    /// Empresa importada de outra máquina que ainda não teve a numeração conferida: não emite
+    /// (spec 0021, R6, R7).
+    pub conferir_numeracao: bool,
 }
 
 pub(crate) fn erro(campo: &'static str, motivo: impl Into<String>) -> ErroCadastro {
@@ -241,7 +244,7 @@ impl NovaEmpresa {
 const SELECT_EMPRESA: &str = "SELECT e.id, p.documento, p.nome, p.nome_fantasia, p.logradouro, p.numero,
     p.complemento, p.bairro, p.codigo_municipio, p.municipio, p.uf, p.cep, p.telefone, p.email, e.ie, e.crt,
     e.ambiente, e.ativa, e.p_ibs_sn_e4, e.p_cbs_sn_e4, e.aliquotas_sn_alteradas_em, e.p_cred_sn_e4,
-    e.p_cred_sn_alterado_em, e.dispensa_ibs_cbs_sn
+    e.p_cred_sn_alterado_em, e.dispensa_ibs_cbs_sn, e.conferir_numeracao
     FROM empresa e JOIN pessoa p ON p.id = e.pessoa_id";
 
 pub(crate) fn invalido(campo: &str, e: impl std::fmt::Display) -> ErroBanco {
@@ -286,6 +289,7 @@ fn empresa_de(r: &SqliteRow) -> Resultado<Empresa> {
         p_cred_sn_e4: aliquota_de(r, 21, "p_cred_sn_e4")?,
         p_cred_sn_alterado_em: r.get(22),
         dispensa_ibs_cbs_sn: r.get(23),
+        conferir_numeracao: r.get(24),
     })
 }
 
@@ -322,6 +326,51 @@ async fn gravar_pessoa(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, nova: &Nova
     .get(0))
 }
 
+/// Cria a empresa na transação, no `ambiente` e com as datas das alíquotas dadas. O cadastro e a
+/// importação (spec 0021, R6) gravam do mesmo jeito; a auditoria fica com quem chama.
+pub(crate) async fn inserir_empresa_em(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    nova: &NovaEmpresa,
+    ambiente: Ambiente,
+    aliquotas_sn_alteradas_em: Option<&str>,
+    p_cred_sn_alterado_em: Option<&str>,
+) -> Resultado<i64> {
+    let pessoa_id = gravar_pessoa(tx, nova).await?;
+    Ok(sqlx::query(
+        "INSERT INTO empresa (pessoa_id, ie, crt, ambiente, criado_em, p_ibs_sn_e4, p_cbs_sn_e4,
+             aliquotas_sn_alteradas_em, p_cred_sn_e4, p_cred_sn_alterado_em, dispensa_ibs_cbs_sn)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(pessoa_id)
+    .bind(nova.ie.as_str())
+    .bind(nova.crt.codigo())
+    .bind(ambiente.texto())
+    .bind(agora())
+    .bind(nova.p_ibs_sn_e4)
+    .bind(nova.p_cbs_sn_e4)
+    .bind(aliquotas_sn_alteradas_em)
+    .bind(nova.p_cred_sn_e4)
+    .bind(p_cred_sn_alterado_em)
+    .bind(nova.dispensa_ibs_cbs_sn)
+    .fetch_one(&mut **tx)
+    .await?
+    .get(0))
+}
+
+/// O id da empresa com este CNPJ, ativa ou desativada.
+pub(crate) async fn id_pelo_cnpj<'e, E>(executor: E, cnpj: &Cnpj) -> Resultado<Option<i64>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    Ok(
+        sqlx::query("SELECT e.id FROM empresa e JOIN pessoa p ON p.id = e.pessoa_id WHERE p.documento = ?")
+            .bind(cnpj.as_str())
+            .fetch_optional(executor)
+            .await?
+            .map(|r| r.get(0)),
+    )
+}
+
 impl Banco {
     /// Cadastra uma empresa nova. CNPJ já cadastrado (ativo ou desativado) é recusado com o id do
     /// cadastro existente, para a interface oferecer editar ou reativar.
@@ -345,26 +394,16 @@ impl Banco {
                 ativa: linha.get(1),
             });
         }
-        let pessoa_id = gravar_pessoa(&mut tx, nova).await?;
-        let id: i64 = sqlx::query(
-            "INSERT INTO empresa (pessoa_id, ie, crt, ambiente, criado_em, p_ibs_sn_e4, p_cbs_sn_e4,
-                 aliquotas_sn_alteradas_em, p_cred_sn_e4, p_cred_sn_alterado_em, dispensa_ibs_cbs_sn)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        let alteradas_em = (nova.p_ibs_sn_e4.is_some() || nova.p_cbs_sn_e4.is_some()).then(|| data_gravada(momento));
+        let credito_em = nova.p_cred_sn_e4.is_some().then(|| data_gravada(momento));
+        let id = inserir_empresa_em(
+            &mut tx,
+            nova,
+            Ambiente::Homologacao,
+            alteradas_em.as_deref(),
+            credito_em.as_deref(),
         )
-        .bind(pessoa_id)
-        .bind(nova.ie.as_str())
-        .bind(nova.crt.codigo())
-        .bind(Ambiente::Homologacao.texto())
-        .bind(agora())
-        .bind(nova.p_ibs_sn_e4)
-        .bind(nova.p_cbs_sn_e4)
-        .bind((nova.p_ibs_sn_e4.is_some() || nova.p_cbs_sn_e4.is_some()).then(|| data_gravada(momento)))
-        .bind(nova.p_cred_sn_e4)
-        .bind(nova.p_cred_sn_e4.is_some().then(|| data_gravada(momento)))
-        .bind(nova.dispensa_ibs_cbs_sn)
-        .fetch_one(&mut *tx)
-        .await?
-        .get(0);
+        .await?;
         auditar_em(&mut tx, "empresa_cadastrada", id, nova.cnpj.as_str()).await?;
         tx.commit().await?;
         self.empresa(id).await

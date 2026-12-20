@@ -271,6 +271,12 @@ impl Banco {
     ) -> Resultado<(i64, i64)> {
         let mut tx = self.transacao().await?;
         let atual = ambiente_do_emitente(&mut tx, empresa_id).await?;
+        // Defesa: a revisão já recusa o emitente marcado (spec 0021, R6).
+        if crate::transferencia::conferir_pendente(&mut tx, empresa_id).await? {
+            return Err(ErroBanco::Regra(
+                crate::transferencia::MENSAGEM_CONFERIR_NUMERACAO.into(),
+            ));
+        }
         if atual != ambiente {
             return Err(ErroBanco::Regra(format!(
                 "o emitente agora está em {}; revise a nota de novo",

@@ -140,3 +140,176 @@ async fn exporta_so_ativas() {
     // Sem numeração gravada, nenhuma vai no arquivo.
     assert!(banco.pacote_de(&[a]).await.unwrap().empresas[0].numeracoes.is_empty());
 }
+
+/// O pacote de `id` exportado de `origem`.
+async fn pacote_de(origem: &Banco, id: i64) -> nfe_db::pacote::Pacote {
+    origem.pacote_de(&[id]).await.unwrap()
+}
+
+fn cnpjs(pacote: &nfe_db::pacote::Pacote) -> Vec<String> {
+    pacote
+        .empresas
+        .iter()
+        .map(|e| nfe_core::Cnpj::parse(&e.emitente.cnpj).unwrap().as_str().to_owned())
+        .collect()
+}
+
+/// CA6: a prévia mostra "já existe" e "nova", com as contagens de cada uma.
+#[tokio::test]
+async fn ca6_previa_nova_e_ja_existe() {
+    let (origem, a, b) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    origem.cadastrar_produto(b, &produto("X", "1")).await.unwrap();
+    let pacote = origem.pacote_de(&[a, b]).await.unwrap();
+
+    // O destino só tem a primeira empresa, desativada: ainda conta como "já existe".
+    let destino = Banco::em_memoria().await.unwrap();
+    let ja = destino
+        .cadastrar_empresa(
+            &nfe_db::empresas::NovaEmpresa::de_formulario(comum::formulario_empresa("11.222.333/0001-81")).unwrap(),
+        )
+        .await
+        .unwrap();
+    destino.desativar_empresa(ja.id).await.unwrap();
+
+    let previa = destino.previa_importacao(&pacote).await.unwrap();
+    let resumo: Vec<_> = previa
+        .iter()
+        .map(|i| (i.cnpj.as_str(), i.produtos, i.destinatarios, i.ja_existe))
+        .collect();
+    assert_eq!(
+        resumo,
+        [("11222333000181", 3, 2, true), ("12ABC34501DE35", 1, 0, false)]
+    );
+    assert_eq!(previa[0].razao_social, "EMPRESA TESTE LTDA");
+    assert_eq!(previa[0].ambiente, Ambiente::Homologacao);
+}
+
+/// Casos de borda: o pacote sem empresas e o CNPJ repetido são recusados na abertura.
+#[tokio::test]
+async fn previa_recusa_cnpj_repetido_e_pacote_vazio() {
+    let (origem, a, _) = banco_com_empresas().await;
+    let destino = Banco::em_memoria().await.unwrap();
+    let vazio = nfe_db::pacote::Pacote::default();
+    let e = destino.previa_importacao(&vazio).await.unwrap_err();
+    assert!(e.to_string().contains("não tem empresas"), "{e}");
+
+    let mut repetido = pacote_de(&origem, a).await;
+    let mut outra = repetido.empresas[0].clone();
+    outra.emitente.cnpj = "11.222.333/0001-81".into();
+    repetido.empresas.push(outra);
+    let e = destino.previa_importacao(&repetido).await.unwrap_err();
+    assert!(e.to_string().contains("mais de uma vez"), "{e}");
+    assert!(destino.empresas(true).await.unwrap().is_empty());
+}
+
+/// R6: a empresa nova entra com a situação de cada item, a numeração de cada ambiente e a marca.
+#[tokio::test]
+async fn importa_nova_com_situacao_e_numeracao_de_cada_ambiente() {
+    let (origem, a, _) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    origem
+        .alterar_numeracao(
+            a,
+            Ambiente::Producao,
+            Numeracao {
+                serie: 3,
+                proximo_numero: 7,
+            },
+        )
+        .await
+        .unwrap();
+    let d = origem.destinatarios(a, false).await.unwrap()[0].id;
+    origem.desativar_destinatario(d).await.unwrap();
+    let pacote = pacote_de(&origem, a).await;
+
+    let destino = Banco::em_memoria().await.unwrap();
+    let importadas = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    assert_eq!(importadas.len(), 1);
+    assert!(importadas[0].criada);
+    assert_eq!((importadas[0].produtos, importadas[0].destinatarios), (3, 2));
+
+    let empresa = &destino.empresas(false).await.unwrap()[0];
+    assert!(empresa.conferir_numeracao);
+    assert_eq!(empresa.ambiente, Ambiente::Homologacao);
+    assert_eq!(
+        destino.numeracao(empresa.id, Ambiente::Homologacao).await.unwrap(),
+        Numeracao {
+            serie: 1,
+            proximo_numero: 42
+        }
+    );
+    assert_eq!(
+        destino.numeracao(empresa.id, Ambiente::Producao).await.unwrap(),
+        Numeracao {
+            serie: 3,
+            proximo_numero: 7
+        }
+    );
+    let produtos: Vec<_> = destino
+        .produtos(empresa.id, true)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.codigo, p.preco_e4, p.ativo))
+        .collect();
+    assert_eq!(
+        produtos,
+        [
+            ("A".into(), 100_000, true),
+            ("B".into(), 205_000, true),
+            ("C".into(), 1, false)
+        ]
+    );
+    let ativos: Vec<_> = destino
+        .destinatarios(empresa.id, true)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| d.ativo)
+        .collect();
+    assert_eq!(ativos.iter().filter(|a| **a).count(), 1);
+    assert_eq!(ativos.len(), 2);
+    // O pacote do destino é o mesmo da origem: nada se perdeu no caminho.
+    assert_eq!(destino.pacote_de(&[empresa.id]).await.unwrap(), pacote);
+}
+
+/// CA10 (banco): a empresa que estava em Produção entra em Produção e marcada.
+#[tokio::test]
+async fn ca10_entra_em_producao_e_marcada() {
+    let (origem, a, _) = banco_com_empresas().await;
+    let mut pacote = pacote_de(&origem, a).await;
+    pacote.empresas[0].ambiente = Ambiente::Producao;
+    let destino = Banco::em_memoria().await.unwrap();
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let empresa = &destino.empresas(false).await.unwrap()[0];
+    assert_eq!(empresa.ambiente, Ambiente::Producao);
+    assert!(empresa.conferir_numeracao);
+}
+
+/// CA7 (banco): com a marca, a reserva do número é recusada, mesmo com a numeração certa.
+#[tokio::test]
+async fn ca7_reserva_recusada_com_a_marca() {
+    let (origem, a, _) = banco_com_empresas().await;
+    let pacote = pacote_de(&origem, a).await;
+    let destino = Banco::em_memoria().await.unwrap();
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let id = destino.empresas(false).await.unwrap()[0].id;
+    let dados = nfe_db::notas::DadosTentativa {
+        destinatario_nome: "Maria",
+        valor_total_centavos: 100,
+        emitida_em: "2026-12-19T10:00:00-03:00",
+        chave: "35261211222333000181550010000000011000000010",
+        formulario: "{}",
+        nfe_assinada: "<NFe/>",
+    };
+    let erro = destino
+        .reservar_numero(id, Ambiente::Homologacao, 1, 1, &dados)
+        .await
+        .unwrap_err();
+    assert_eq!(erro.to_string(), nfe_db::transferencia::MENSAGEM_CONFERIR_NUMERACAO);
+    assert_eq!(
+        destino.numeracao(id, Ambiente::Homologacao).await.unwrap(),
+        Numeracao::INICIAL
+    );
+}

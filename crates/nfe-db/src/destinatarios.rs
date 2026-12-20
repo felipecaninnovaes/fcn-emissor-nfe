@@ -163,46 +163,51 @@ async fn duplicado(
     }
 }
 
+/// Cria o destinatário na transação, com a auditoria do cadastro. O diálogo e a importação de
+/// empresas (spec 0021, R6) gravam do mesmo jeito.
+pub(crate) async fn inserir_destinatario_em(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    empresa_id: i64,
+    novo: &NovoDestinatario,
+) -> Resultado<i64> {
+    duplicado(tx, empresa_id, novo.documento.as_str(), None).await?;
+    let e = &novo.endereco;
+    let id: i64 = sqlx::query(
+        "INSERT INTO destinatario (empresa_id, tipo, documento, nome, ind_ie_dest, ie, email, telefone,
+             logradouro, numero, complemento, bairro, codigo_municipio, municipio, uf, cep, criado_em,
+             atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(empresa_id)
+    .bind(novo.documento.tipo())
+    .bind(novo.documento.as_str())
+    .bind(&novo.nome)
+    .bind(novo.ind_ie_dest)
+    .bind(novo.ie.as_ref().map(InscricaoEstadual::as_str))
+    .bind(&novo.email)
+    .bind(&novo.telefone)
+    .bind(&e.logradouro)
+    .bind(&e.numero)
+    .bind(&e.complemento)
+    .bind(&e.bairro)
+    .bind(e.codigo_municipio.as_str())
+    .bind(&e.municipio)
+    .bind(e.uf.sigla())
+    .bind(e.cep.as_str())
+    .bind(agora())
+    .bind(agora())
+    .fetch_one(&mut **tx)
+    .await?
+    .get(0);
+    auditar_em(tx, "destinatario_cadastrado", empresa_id, &format!("destinatário {id}")).await?;
+    Ok(id)
+}
+
 impl Banco {
     pub async fn cadastrar_destinatario(&self, empresa_id: i64, novo: &NovoDestinatario) -> Resultado<Destinatario> {
         self.empresa(empresa_id).await?;
         let mut tx = self.transacao().await?;
-        duplicado(&mut tx, empresa_id, novo.documento.as_str(), None).await?;
-        let e = &novo.endereco;
-        let id: i64 = sqlx::query(
-            "INSERT INTO destinatario (empresa_id, tipo, documento, nome, ind_ie_dest, ie, email, telefone,
-                 logradouro, numero, complemento, bairro, codigo_municipio, municipio, uf, cep, criado_em,
-                 atualizado_em)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-        )
-        .bind(empresa_id)
-        .bind(novo.documento.tipo())
-        .bind(novo.documento.as_str())
-        .bind(&novo.nome)
-        .bind(novo.ind_ie_dest)
-        .bind(novo.ie.as_ref().map(InscricaoEstadual::as_str))
-        .bind(&novo.email)
-        .bind(&novo.telefone)
-        .bind(&e.logradouro)
-        .bind(&e.numero)
-        .bind(&e.complemento)
-        .bind(&e.bairro)
-        .bind(e.codigo_municipio.as_str())
-        .bind(&e.municipio)
-        .bind(e.uf.sigla())
-        .bind(e.cep.as_str())
-        .bind(agora())
-        .bind(agora())
-        .fetch_one(&mut *tx)
-        .await?
-        .get(0);
-        auditar_em(
-            &mut tx,
-            "destinatario_cadastrado",
-            empresa_id,
-            &format!("destinatário {id}"),
-        )
-        .await?;
+        let id = inserir_destinatario_em(&mut tx, empresa_id, novo).await?;
         tx.commit().await?;
         self.destinatario(id).await
     }

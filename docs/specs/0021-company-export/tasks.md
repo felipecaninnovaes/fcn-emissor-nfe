@@ -22,7 +22,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     - `transferencia::exporta_so_ativas`.
   - Verificar: `just test -p nfe-db transferencia`
 
-- [ ] **T3** — Marca de conferência, prévia e importação de empresa nova
+- [x] **T3** — Marca de conferência, prévia e importação de empresa nova
   - Requisitos: R5, R6
   - Arquivos: `crates/nfe-db/migrations/0016_conferir_numeracao.sql`, `crates/nfe-db/src/empresas.rs` (campo, `inserir_empresa_em`), `crates/nfe-db/src/destinatarios.rs` (`inserir_destinatario_em`), `crates/nfe-db/src/notas.rs` (`reservar_numero`), `crates/nfe-db/src/transferencia.rs` (`previa_importacao`, `importar_empresas` para empresa nova), `crates/nfe-db/tests/transferencia.rs`
   - Teste:
@@ -109,3 +109,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 <!-- T#: o que mudou em relação ao plano e por quê -->
 - T1: além dos testes da lista, `ca5_byte_trocado_no_sha`, `ca5_truncado`, `cabecalho_com_custo_forjado` e `conteudo_que_nao_e_pacote` (JSON inválido sai como `ErroPacote::Conteudo`, sem o conteúdo na mensagem).
 - T2: `pacote_de` recusa a lista vazia e ignora o id repetido; o teste `empresa_e_destinatario_ida_e_volta` cobre as outras duas conversões.
+- T3: a importação de empresa que já existe fica recusada até a T4. `inserir_empresa_em` não audita (o cadastro audita `empresa_cadastrada`, a importação `empresa_importada`); `id_pelo_cnpj` é usada pela prévia e pela importação.
