@@ -141,6 +141,27 @@ async fn exporta_so_ativas() {
     assert!(banco.pacote_de(&[a]).await.unwrap().empresas[0].numeracoes.is_empty());
 }
 
+/// Um cadastro que a importação recusaria não sai no arquivo: o produto cadastrado no Simples sem
+/// CST do ICMS, depois que o emitente passou ao Regime Normal (CRT 3). A exportação recusa com a
+/// empresa e o produto, como a importação diria, e o operador corrige o cadastro aqui.
+#[tokio::test]
+async fn exportacao_recusa_o_que_a_importacao_recusaria() {
+    let (banco, id, _) = banco_com_empresas().await;
+    banco.cadastrar_produto(id, &produto("P1", "10")).await.unwrap();
+    let crt3 = nfe_db::empresas::NovaEmpresa::de_formulario(nfe_db::empresas::FormularioEmpresa {
+        crt: 3,
+        ..comum::formulario_empresa("11.222.333/0001-81")
+    })
+    .unwrap();
+    banco.atualizar_empresa(id, &crt3).await.unwrap();
+    let erro = banco.pacote_de(&[id]).await.unwrap_err().to_string();
+    assert!(
+        erro.contains("11.222.333/0001-81") && erro.contains("produto P1: CST do ICMS"),
+        "{erro}"
+    );
+    assert!(erro.ends_with("corrija o cadastro antes de exportar"), "{erro}");
+}
+
 /// O pacote de `id` exportado de `origem`.
 async fn pacote_de(origem: &Banco, id: i64) -> nfe_db::pacote::Pacote {
     origem.pacote_de(&[id]).await.unwrap()

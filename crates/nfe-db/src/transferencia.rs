@@ -220,7 +220,8 @@ async fn definir_ativo(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, item: Item,
 
 impl Banco {
     /// O pacote das empresas `ids` (R2): o emitente, a numeração gravada de cada ambiente e todos
-    /// os produtos e destinatários, com os desativados. Só empresas ativas.
+    /// os produtos e destinatários, com os desativados. Só empresas ativas, e cada uma passa pela
+    /// validação da importação antes de sair.
     pub async fn pacote_de(&self, ids: &[i64]) -> Resultado<Pacote> {
         if ids.is_empty() {
             return Err(ErroBanco::Regra("marque pelo menos uma empresa".into()));
@@ -268,7 +269,7 @@ impl Banco {
                     ativo: d.ativo,
                 })
                 .collect();
-            empresas.push(EmpresaExportada {
+            let exportada = EmpresaExportada {
                 emitente: formulario_empresa(&empresa),
                 ambiente: empresa.ambiente,
                 aliquotas_sn_alteradas_em: empresa.aliquotas_sn_alteradas_em.clone(),
@@ -276,7 +277,14 @@ impl Banco {
                 numeracoes,
                 produtos,
                 destinatarios,
-            });
+            };
+            // O que a importação recusaria (R10) não sai no arquivo: um cadastro antigo, como o
+            // produto do Simples sem CST do ICMS num emitente que passou ao CRT 3, é corrigido aqui.
+            validar(&empresa.cnpj, &exportada).map_err(|e| match e {
+                ErroBanco::Regra(motivo) => ErroBanco::Regra(format!("{motivo}; corrija o cadastro antes de exportar")),
+                outro => outro,
+            })?;
+            empresas.push(exportada);
         }
         Ok(Pacote { empresas })
     }
