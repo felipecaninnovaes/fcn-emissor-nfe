@@ -204,11 +204,11 @@ pub enum ErroPacote {
     VersaoNova(u16),
     #[error("o arquivo está corrompido ou incompleto")]
     Corrompido,
-    #[error("senha da exportação incorreta")]
+    #[error("senha da exportação: incorreta")]
     SenhaIncorreta,
-    #[error("senha da exportação muito curta (mínimo 10 caracteres)")]
+    #[error("senha da exportação: muito curta (mínimo 10 caracteres)")]
     SenhaCurta,
-    #[error("senha da exportação fácil de adivinhar (só números, sequência ou palavra comum); use uma frase")]
+    #[error("senha da exportação: fácil de adivinhar (só números, sequência ou palavra comum); use uma frase")]
     SenhaFraca,
     /// O JSON decifrado não é o que esta versão lê. A mensagem não leva o conteúdo.
     #[error("o conteúdo do arquivo não é válido para esta versão do app")]
@@ -429,7 +429,7 @@ pub(crate) mod testes {
     #[tokio::test]
     async fn ca5_senha_errada() {
         let e = erro(arquivo(), "outra senha qualquer").await;
-        assert_eq!(e.to_string(), "senha da exportação incorreta");
+        assert_eq!(e.to_string(), "senha da exportação: incorreta");
     }
 
     /// CA5: um byte trocado no cabeçalho do cofre (no sal) é "corrompido", não "senha incorreta".

@@ -67,7 +67,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     - `conferir_sem_marca_recusa`.
   - Verificar: `just test -p nfe-db transferencia`
 
-- [ ] **T7** — Serviço do app: exportar, abrir e importar
+- [x] **T7** — Serviço do app: exportar, abrir e importar
   - Requisitos: R1, R3, R4, R5, R6, R10, R11
   - Arquivos: `crates/app/src/servicos/transferencia.rs` (novo), `crates/app/src/servicos/mod.rs`, `crates/app/src/estado.rs` (`pacote_aberto`), `crates/app/src/servicos/cofre.rs` (limpa no bloqueio), `crates/app/src/servicos/notas.rs` (motivo da marca), `crates/app/tests/transferencia.rs` (novo)
   - Teste:
@@ -113,3 +113,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 - T4: sem data no arquivo e com a alíquota informada, a data das alíquotas é a da importação. Na empresa que já existe, a situação de cada item vem do arquivo (sem registro próprio de desativação na auditoria; fica o `produto_editado`/`destinatario_editado`).
 - T5: o comportamento entrou com a T3 (validação antes da transação); a T5 só acrescenta os testes. O de desempenho levou 2,3 s em debug.
 - T6: em Produção, o banco também recusa a conferência sem o `cStat` 107 (defesa; as outras travas ficam no serviço, T8). Devolve a `Empresa` atualizada.
+- T7: o `ca15_auditoria_e_log_sem_a_senha` ficou em `app/tests/fluxo_transferencia.rs`, porque o log é global no processo. As mensagens de senha do `ErroPacote` passaram a "senha da exportação: motivo", o formato campo: motivo da interface. Com erro na importação, o pacote aberto fica (o operador pode desmarcar a empresa inválida e tentar de novo); com sucesso, cancelar ou bloquear, sai.

@@ -36,6 +36,9 @@ pub struct Estado {
     /// Arquivos escolhidos no diálogo do sistema nesta sessão. A interface só conhece o índice,
     /// nunca o caminho (spec 0002, invariante "o caminho de arquivo nunca vem da interface").
     pub(crate) arquivos_escolhidos: Mutex<Vec<PathBuf>>,
+    /// Arquivo de empresas aberto e decifrado (spec 0021, R5), até importar, cancelar ou bloquear
+    /// o cofre. Tem dados de terceiros: não fica na memória mais que o necessário.
+    pub(crate) pacote_aberto: Mutex<Option<nfe_db::pacote::Pacote>>,
     /// Emitentes com uma operação na SEFAZ em andamento (status, emissão, cancelamento, carta de correção ou consulta da
     /// nota): uma por vez em cada emitente (spec 0002; spec 0003, R13; spec 0005, R10).
     pub(crate) em_andamento: Mutex<HashSet<i64>>,
@@ -59,6 +62,7 @@ impl Estado {
             dados,
             sessao: RwLock::new(None),
             arquivos_escolhidos: Mutex::new(Vec::new()),
+            pacote_aberto: Mutex::new(None),
             em_andamento: Mutex::new(HashSet::new()),
             gravacoes: AtomicUsize::new(0),
             atualizando: AtomicBool::new(false),

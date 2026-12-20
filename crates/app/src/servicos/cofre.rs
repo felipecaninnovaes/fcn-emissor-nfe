@@ -134,6 +134,8 @@ pub async fn bloquear(estado: &Estado) -> R<()> {
             "aguarde a consulta de status, a emissão, o cancelamento, a carta de correção, a consulta da nota na SEFAZ ou a gravação na pasta das notas terminar para bloquear".into(),
         );
     }
+    // O arquivo de empresas decifrado não sobrevive ao bloqueio (spec 0021).
+    crate::servicos::transferencia::cancelar_importacao(estado);
     if let Some(sessao) = estado.trocar_sessao(None) {
         if let Err(e) = sessao.banco.auditar("cofre_bloqueado", None, None).await {
             tracing::warn!(erro = %e, "não foi possível auditar o bloqueio do cofre");

@@ -42,13 +42,13 @@ pub fn registrar_arquivo(estado: &Estado, caminho: PathBuf) -> ArquivoEscolhido 
     }
 }
 
+/// O caminho guardado por [`registrar_arquivo`] com este índice.
+pub(crate) fn caminho_escolhido(estado: &Estado, id: usize) -> Option<PathBuf> {
+    estado.arquivos_escolhidos.lock().ok().and_then(|l| l.get(id).cloned())
+}
+
 fn arquivo_escolhido(estado: &Estado, id: usize) -> R<PathBuf> {
-    estado
-        .arquivos_escolhidos
-        .lock()
-        .ok()
-        .and_then(|l| l.get(id).cloned())
-        .ok_or_else(|| "escolha o arquivo do certificado de novo".to_string())
+    caminho_escolhido(estado, id).ok_or_else(|| "escolha o arquivo do certificado de novo".to_string())
 }
 
 pub async fn importar(estado: &Estado, empresa_id: i64, arquivo: usize, senha: String) -> R<CertificadoImportado> {
