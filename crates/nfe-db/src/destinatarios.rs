@@ -203,6 +203,44 @@ pub(crate) async fn inserir_destinatario_em(
     Ok(id)
 }
 
+/// Grava o destinatário `id` do emitente na transação, com a auditoria da edição. O diálogo e a
+/// importação de empresas (spec 0021, R9) gravam do mesmo jeito.
+pub(crate) async fn atualizar_destinatario_em(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    empresa_id: i64,
+    dados: &NovoDestinatario,
+) -> Resultado<()> {
+    duplicado(tx, empresa_id, dados.documento.as_str(), Some(id)).await?;
+    let e = &dados.endereco;
+    sqlx::query(
+        "UPDATE destinatario SET tipo = ?, documento = ?, nome = ?, ind_ie_dest = ?, ie = ?, email = ?,
+             telefone = ?, logradouro = ?, numero = ?, complemento = ?, bairro = ?, codigo_municipio = ?,
+             municipio = ?, uf = ?, cep = ?, atualizado_em = ?
+         WHERE id = ?",
+    )
+    .bind(dados.documento.tipo())
+    .bind(dados.documento.as_str())
+    .bind(&dados.nome)
+    .bind(dados.ind_ie_dest)
+    .bind(dados.ie.as_ref().map(InscricaoEstadual::as_str))
+    .bind(&dados.email)
+    .bind(&dados.telefone)
+    .bind(&e.logradouro)
+    .bind(&e.numero)
+    .bind(&e.complemento)
+    .bind(&e.bairro)
+    .bind(e.codigo_municipio.as_str())
+    .bind(&e.municipio)
+    .bind(e.uf.sigla())
+    .bind(e.cep.as_str())
+    .bind(agora())
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    auditar_em(tx, "destinatario_editado", empresa_id, &format!("destinatário {id}")).await
+}
+
 impl Banco {
     pub async fn cadastrar_destinatario(&self, empresa_id: i64, novo: &NovoDestinatario) -> Resultado<Destinatario> {
         self.empresa(empresa_id).await?;
@@ -276,40 +314,7 @@ impl Banco {
     pub async fn atualizar_destinatario(&self, id: i64, dados: &NovoDestinatario) -> Resultado<Destinatario> {
         let atual = self.destinatario(id).await?;
         let mut tx = self.transacao().await?;
-        duplicado(&mut tx, atual.empresa_id, dados.documento.as_str(), Some(id)).await?;
-        let e = &dados.endereco;
-        sqlx::query(
-            "UPDATE destinatario SET tipo = ?, documento = ?, nome = ?, ind_ie_dest = ?, ie = ?, email = ?,
-                 telefone = ?, logradouro = ?, numero = ?, complemento = ?, bairro = ?, codigo_municipio = ?,
-                 municipio = ?, uf = ?, cep = ?, atualizado_em = ?
-             WHERE id = ?",
-        )
-        .bind(dados.documento.tipo())
-        .bind(dados.documento.as_str())
-        .bind(&dados.nome)
-        .bind(dados.ind_ie_dest)
-        .bind(dados.ie.as_ref().map(InscricaoEstadual::as_str))
-        .bind(&dados.email)
-        .bind(&dados.telefone)
-        .bind(&e.logradouro)
-        .bind(&e.numero)
-        .bind(&e.complemento)
-        .bind(&e.bairro)
-        .bind(e.codigo_municipio.as_str())
-        .bind(&e.municipio)
-        .bind(e.uf.sigla())
-        .bind(e.cep.as_str())
-        .bind(agora())
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        auditar_em(
-            &mut tx,
-            "destinatario_editado",
-            atual.empresa_id,
-            &format!("destinatário {id}"),
-        )
-        .await?;
+        atualizar_destinatario_em(&mut tx, id, atual.empresa_id, dados).await?;
         tx.commit().await?;
         self.destinatario(id).await
     }

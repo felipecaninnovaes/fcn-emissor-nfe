@@ -1,21 +1,21 @@
 //! Exportação e importação de empresas entre máquinas (spec 0021; ADR 0015): o pacote de uma ou
 //! mais empresas, a prévia e a gravação da importação, e a conferência da numeração.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use sqlx::Row;
 
 use nfe_core::{Cnpj, ErroCadastro};
 
-use crate::destinatarios::{NovoDestinatario, inserir_destinatario_em};
-use crate::empresas::{Ambiente, NovaEmpresa, id_pelo_cnpj, inserir_empresa_em};
+use crate::destinatarios::{NovoDestinatario, atualizar_destinatario_em, inserir_destinatario_em};
+use crate::empresas::{Ambiente, NovaEmpresa, atualizar_empresa_tx, id_pelo_cnpj, inserir_empresa_em};
 use crate::numeracao::{NUMERO_MAXIMO, Numeracao, SERIE_MAXIMA, gravar_numeracao};
 use crate::pacote::{
     DestinatarioExportado, EmpresaExportada, NumeracaoExportada, Pacote, ProdutoExportado, formulario_destinatario,
     formulario_empresa, formulario_produto,
 };
-use crate::produtos::{NovoProduto, inserir_produto_em};
+use crate::produtos::{NovoProduto, atualizar_produto_em, inserir_produto_em};
 use crate::{Banco, ErroBanco, Resultado, agora, auditar_em};
 
 /// Motivo da recusa da emissão pelo emitente marcado (R6).
@@ -74,6 +74,10 @@ fn cnpj_do_arquivo(posicao: usize, e: &EmpresaExportada) -> Resultado<Cnpj> {
 struct Validada<'a> {
     origem: &'a EmpresaExportada,
     nova: NovaEmpresa,
+    /// Datas das alíquotas do arquivo; sem data, com a alíquota informada, vale o momento da
+    /// importação.
+    aliquotas_em: Option<String>,
+    credito_em: Option<String>,
     numeracoes: Vec<(Ambiente, Numeracao)>,
     produtos: Vec<(NovoProduto, bool)>,
     destinatarios: Vec<(NovoDestinatario, bool)>,
@@ -146,9 +150,19 @@ fn validar<'a>(cnpj: &Cnpj, e: &'a EmpresaExportada) -> Resultado<Validada<'a>> 
         }
         destinatarios.push((novo, d.ativo));
     }
+    let aliquotas_em = e
+        .aliquotas_sn_alteradas_em
+        .clone()
+        .or_else(|| (nova.p_ibs_sn_e4.is_some() || nova.p_cbs_sn_e4.is_some()).then(agora));
+    let credito_em = e
+        .p_cred_sn_alterado_em
+        .clone()
+        .or_else(|| nova.p_cred_sn_e4.is_some().then(agora));
     Ok(Validada {
         origem: e,
         nova,
+        aliquotas_em,
+        credito_em,
         numeracoes,
         produtos,
         destinatarios,
@@ -306,21 +320,23 @@ impl Banco {
         let mut importadas = Vec::with_capacity(validadas.len());
         for v in &validadas {
             let cnpj = &v.nova.cnpj;
-            if let Some(_existente) = id_pelo_cnpj(&mut *tx, cnpj).await? {
-                return Err(ErroBanco::Regra(format!(
-                    "a empresa {cnpj} já está cadastrada neste computador"
-                )));
-            }
-            let id = self.importar_nova(&mut tx, v).await?;
+            let (id, criada) = match id_pelo_cnpj(&mut *tx, cnpj).await? {
+                Some(id) => {
+                    Self::importar_existente(&mut tx, id, v).await?;
+                    (id, false)
+                }
+                None => (self.importar_nova(&mut tx, v).await?, true),
+            };
             let detalhe = format!(
-                "criada; {} produtos, {} destinatários",
+                "{}; {} produtos, {} destinatários",
+                if criada { "criada" } else { "atualizada" },
                 v.produtos.len(),
                 v.destinatarios.len()
             );
             auditar_em(&mut tx, "empresa_importada", id, &detalhe).await?;
             importadas.push(Importada {
                 cnpj: cnpj.as_str().to_owned(),
-                criada: true,
+                criada,
                 produtos: v.produtos.len(),
                 destinatarios: v.destinatarios.len(),
             });
@@ -336,8 +352,8 @@ impl Banco {
             tx,
             &v.nova,
             v.origem.ambiente,
-            v.origem.aliquotas_sn_alteradas_em.as_deref(),
-            v.origem.p_cred_sn_alterado_em.as_deref(),
+            v.aliquotas_em.as_deref(),
+            v.credito_em.as_deref(),
         )
         .await?;
         sqlx::query("UPDATE empresa SET conferir_numeracao = 1 WHERE id = ?")
@@ -360,5 +376,57 @@ impl Banco {
             }
         }
         Ok(id)
+    }
+
+    /// Empresa que já existe (R9): os dados do arquivo, menos o ambiente; produtos pelo código e
+    /// destinatários pelo documento, criados ou atualizados com a situação do arquivo. O que só
+    /// existe no destino, o ambiente, a numeração, a marca e as notas ficam como estão. Desativada,
+    /// volta ativa.
+    async fn importar_existente(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: i64,
+        v: &Validada<'_>,
+    ) -> Resultado<()> {
+        atualizar_empresa_tx(tx, id, &v.nova, v.aliquotas_em.as_deref(), v.credito_em.as_deref()).await?;
+        sqlx::query("UPDATE empresa SET ativa = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        let produtos: HashMap<String, i64> = sqlx::query("SELECT codigo, id FROM produto WHERE empresa_id = ?")
+            .bind(id)
+            .fetch_all(&mut **tx)
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        for (p, ativo) in &v.produtos {
+            let pid = match produtos.get(&p.codigo) {
+                Some(&pid) => {
+                    atualizar_produto_em(tx, pid, id, p).await?;
+                    pid
+                }
+                None => inserir_produto_em(tx, id, p).await?,
+            };
+            definir_ativo(tx, Item::Produto(pid), *ativo).await?;
+        }
+        let destinatarios: HashMap<String, i64> =
+            sqlx::query("SELECT documento, id FROM destinatario WHERE empresa_id = ?")
+                .bind(id)
+                .fetch_all(&mut **tx)
+                .await?
+                .iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
+        for (d, ativo) in &v.destinatarios {
+            let did = match destinatarios.get(d.documento.as_str()) {
+                Some(&did) => {
+                    atualizar_destinatario_em(tx, did, id, d).await?;
+                    did
+                }
+                None => inserir_destinatario_em(tx, id, d).await?,
+            };
+            definir_ativo(tx, Item::Destinatario(did), *ativo).await?;
+        }
+        Ok(())
     }
 }

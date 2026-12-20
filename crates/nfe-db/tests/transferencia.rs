@@ -313,3 +313,158 @@ async fn ca7_reserva_recusada_com_a_marca() {
         Numeracao::INICIAL
     );
 }
+
+fn dados_da_nota(chave: &'static str) -> nfe_db::notas::DadosTentativa<'static> {
+    nfe_db::notas::DadosTentativa {
+        chave,
+        nfe_assinada: "<NFe>assinada</NFe>",
+        destinatario_nome: "Cliente",
+        valor_total_centavos: 10_000,
+        emitida_em: "2026-12-10T10:00:00-03:00",
+        formulario: "{}",
+    }
+}
+
+/// Emite uma nota autorizada no ambiente atual do emitente.
+async fn emitir(banco: &Banco, empresa: i64, chave: &'static str) {
+    let ambiente = banco.empresa(empresa).await.unwrap().ambiente;
+    let n = banco.numeracao(empresa, ambiente).await.unwrap();
+    let (nota, tentativa) = banco
+        .reservar_numero(empresa, ambiente, n.serie, n.proximo_numero, &dados_da_nota(chave))
+        .await
+        .unwrap();
+    let desfecho = nfe_db::notas::Desfecho::Autorizada {
+        chave: chave.into(),
+        protocolo: "135260000000001".into(),
+        c_stat: 100,
+        x_motivo: "Autorizado o uso da NF-e".into(),
+        proc_nfe: "<nfeProc/>".into(),
+    };
+    banco
+        .registrar_desfecho(nota, tentativa, &[], &desfecho, "nfe_enviada")
+        .await
+        .unwrap();
+}
+
+/// Quantas empresas, produtos e destinatários o banco tem.
+async fn contagens(banco: &Banco) -> (usize, usize, usize) {
+    let empresas = banco.empresas(true).await.unwrap();
+    let mut produtos = 0;
+    let mut destinatarios = 0;
+    for e in &empresas {
+        produtos += banco.produtos(e.id, true).await.unwrap().len();
+        destinatarios += banco.destinatarios(e.id, true).await.unwrap().len();
+    }
+    (empresas.len(), produtos, destinatarios)
+}
+
+/// CA11: a empresa que já existe em Produção, 2/300, continua assim e sem marca; `A` passa a
+/// 12,00 e inativo, `C` é criado e `B`, que só existe no destino, fica como estava.
+#[tokio::test]
+async fn ca11_mantem_ambiente_numeracao_e_produto_que_so_existe_no_destino() {
+    let (destino, id, _) = banco_com_empresas().await;
+    destino.cadastrar_produto(id, &produto("A", "10")).await.unwrap();
+    let b = destino.cadastrar_produto(id, &produto("B", "5")).await.unwrap();
+    destino
+        .ativar_producao(
+            id,
+            Numeracao {
+                serie: 2,
+                proximo_numero: 300,
+            },
+            107,
+        )
+        .await
+        .unwrap();
+    emitir(&destino, id, "35261211222333000181550020000003001000003001").await;
+    let notas_antes = destino.notas(id, Ambiente::Producao).await.unwrap();
+
+    // O arquivo vem de uma máquina em Homologação, com `A` a 12,00 e inativo e um produto `C`.
+    let (origem, oid, _) = banco_com_empresas().await;
+    let a = origem.cadastrar_produto(oid, &produto("A", "12,00")).await.unwrap();
+    origem.desativar_produto(a.id).await.unwrap();
+    origem.cadastrar_produto(oid, &produto("C", "7")).await.unwrap();
+    let mut pacote = pacote_de(&origem, oid).await;
+    pacote.empresas[0].emitente.razao_social = "NOVA RAZÃO LTDA".into();
+
+    let importadas = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    assert!(!importadas[0].criada);
+
+    let empresa = destino.empresa(id).await.unwrap();
+    assert_eq!(empresa.ambiente, Ambiente::Producao);
+    assert!(!empresa.conferir_numeracao);
+    assert_eq!(empresa.razao_social, "NOVA RAZÃO LTDA");
+    assert_eq!(
+        destino.numeracao(id, Ambiente::Producao).await.unwrap(),
+        Numeracao {
+            serie: 2,
+            proximo_numero: 301
+        }
+    );
+    let produtos: Vec<_> = destino
+        .produtos(id, true)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.codigo, p.preco_e4, p.ativo))
+        .collect();
+    assert_eq!(
+        produtos,
+        [
+            ("A".into(), 120_000, false),
+            ("B".into(), 50_000, true),
+            ("C".into(), 70_000, true)
+        ]
+    );
+    assert_eq!(destino.produto(b.id).await.unwrap(), b);
+    // Nenhuma nota muda.
+    assert_eq!(destino.notas(id, Ambiente::Producao).await.unwrap(), notas_antes);
+}
+
+/// CA12: a empresa desativada no destino volta ativa, com as notas que já tinha.
+#[tokio::test]
+async fn ca12_desativada_volta_ativa_com_as_notas() {
+    let (destino, id, _) = banco_com_empresas().await;
+    emitir(&destino, id, "35261211222333000181550010000000011000000011").await;
+    destino.desativar_empresa(id).await.unwrap();
+    let notas_antes = destino.notas(id, Ambiente::Homologacao).await.unwrap();
+    assert_eq!(notas_antes.len(), 1);
+
+    let (origem, oid, _) = banco_com_empresas().await;
+    let pacote = pacote_de(&origem, oid).await;
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+
+    let empresa = destino.empresa(id).await.unwrap();
+    assert!(empresa.ativa);
+    assert!(!empresa.conferir_numeracao);
+    assert_eq!(destino.notas(id, Ambiente::Homologacao).await.unwrap(), notas_antes);
+}
+
+/// CA14: importar o mesmo arquivo duas vezes não duplica nada.
+#[tokio::test]
+async fn ca14_importar_duas_vezes_nao_duplica() {
+    let (origem, a, b) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    origem
+        .cadastrar_destinatario(b, &destinatario("529.982.247-25"))
+        .await
+        .unwrap();
+    let pacote = origem.pacote_de(&[a, b]).await.unwrap();
+
+    let destino = Banco::em_memoria().await.unwrap();
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let depois_da_primeira = contagens(&destino).await;
+    assert_eq!(depois_da_primeira, (2, 3, 3));
+    let segunda = destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    assert!(segunda.iter().all(|i| !i.criada));
+    assert_eq!(contagens(&destino).await, depois_da_primeira);
+    // A segunda importação não tira a marca da primeira.
+    assert!(
+        destino
+            .empresas(false)
+            .await
+            .unwrap()
+            .iter()
+            .all(|e| e.conferir_numeracao)
+    );
+}

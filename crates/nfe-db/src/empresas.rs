@@ -357,6 +357,36 @@ pub(crate) async fn inserir_empresa_em(
     .get(0))
 }
 
+/// Grava os dados cadastrais da empresa `id` na transação, com as datas das alíquotas dadas. O CNPJ
+/// tem de ser o da empresa: quem chama confere. O ambiente, a numeração e a marca de conferência
+/// não mudam (spec 0021, R9). A edição e a importação gravam do mesmo jeito.
+pub(crate) async fn atualizar_empresa_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    dados: &NovaEmpresa,
+    aliquotas_sn_alteradas_em: Option<&str>,
+    p_cred_sn_alterado_em: Option<&str>,
+) -> Resultado<()> {
+    gravar_pessoa(tx, dados).await?;
+    sqlx::query(
+        "UPDATE empresa SET ie = ?, crt = ?, p_ibs_sn_e4 = ?, p_cbs_sn_e4 = ?, aliquotas_sn_alteradas_em = ?,
+             p_cred_sn_e4 = ?, p_cred_sn_alterado_em = ?, dispensa_ibs_cbs_sn = ?
+         WHERE id = ?",
+    )
+    .bind(dados.ie.as_str())
+    .bind(dados.crt.codigo())
+    .bind(dados.p_ibs_sn_e4)
+    .bind(dados.p_cbs_sn_e4)
+    .bind(aliquotas_sn_alteradas_em)
+    .bind(dados.p_cred_sn_e4)
+    .bind(p_cred_sn_alterado_em)
+    .bind(dados.dispensa_ibs_cbs_sn)
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// O id da empresa com este CNPJ, ativa ou desativada.
 pub(crate) async fn id_pelo_cnpj<'e, E>(executor: E, cnpj: &Cnpj) -> Resultado<Option<i64>>
 where
@@ -448,8 +478,6 @@ impl Banco {
                 "o CNPJ não pode ser alterado; cadastre a outra empresa".into(),
             ));
         }
-        let mut tx = self.transacao().await?;
-        gravar_pessoa(&mut tx, dados).await?;
         let aliquotas_mudaram = (atual.p_ibs_sn_e4, atual.p_cbs_sn_e4) != (dados.p_ibs_sn_e4, dados.p_cbs_sn_e4);
         let alteradas_em = if aliquotas_mudaram {
             Some(data_gravada(momento))
@@ -462,21 +490,14 @@ impl Banco {
         } else {
             atual.p_cred_sn_alterado_em
         };
-        sqlx::query(
-            "UPDATE empresa SET ie = ?, crt = ?, p_ibs_sn_e4 = ?, p_cbs_sn_e4 = ?, aliquotas_sn_alteradas_em = ?,
-                 p_cred_sn_e4 = ?, p_cred_sn_alterado_em = ?, dispensa_ibs_cbs_sn = ?
-             WHERE id = ?",
+        let mut tx = self.transacao().await?;
+        atualizar_empresa_tx(
+            &mut tx,
+            id,
+            dados,
+            alteradas_em.as_deref(),
+            credito_alterado_em.as_deref(),
         )
-        .bind(dados.ie.as_str())
-        .bind(dados.crt.codigo())
-        .bind(dados.p_ibs_sn_e4)
-        .bind(dados.p_cbs_sn_e4)
-        .bind(alteradas_em)
-        .bind(dados.p_cred_sn_e4)
-        .bind(credito_alterado_em)
-        .bind(dados.dispensa_ibs_cbs_sn)
-        .bind(id)
-        .execute(&mut *tx)
         .await?;
         let detalhe = match (aliquotas_mudaram, credito_mudou) {
             (false, false) => "dados cadastrais",

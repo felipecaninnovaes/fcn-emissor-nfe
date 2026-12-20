@@ -35,7 +35,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     Os testes atuais de `empresas.rs`, `destinatarios.rs` e `migracoes_imutaveis` passam sem mudar.
   - Verificar: `just test -p nfe-db`
 
-- [ ] **T4** — Importação de empresa que já existe
+- [x] **T4** — Importação de empresa que já existe
   - Requisitos: R9, R10 (repetição)
   - Arquivos: `crates/nfe-db/src/empresas.rs` (`atualizar_empresa_tx`), `crates/nfe-db/src/produtos.rs` (`atualizar_produto_em`), `crates/nfe-db/src/destinatarios.rs` (`atualizar_destinatario_em`), `crates/nfe-db/src/transferencia.rs`, `crates/nfe-db/tests/transferencia.rs`
   - Teste:
@@ -110,3 +110,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 - T1: além dos testes da lista, `ca5_byte_trocado_no_sha`, `ca5_truncado`, `cabecalho_com_custo_forjado` e `conteudo_que_nao_e_pacote` (JSON inválido sai como `ErroPacote::Conteudo`, sem o conteúdo na mensagem).
 - T2: `pacote_de` recusa a lista vazia e ignora o id repetido; o teste `empresa_e_destinatario_ida_e_volta` cobre as outras duas conversões.
 - T3: a importação de empresa que já existe fica recusada até a T4. `inserir_empresa_em` não audita (o cadastro audita `empresa_cadastrada`, a importação `empresa_importada`); `id_pelo_cnpj` é usada pela prévia e pela importação.
+- T4: sem data no arquivo e com a alíquota informada, a data das alíquotas é a da importação. Na empresa que já existe, a situação de cada item vem do arquivo (sem registro próprio de desativação na auditoria; fica o `produto_editado`/`destinatario_editado`).
