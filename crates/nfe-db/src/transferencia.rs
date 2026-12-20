@@ -9,8 +9,10 @@ use sqlx::Row;
 use nfe_core::{Cnpj, ErroCadastro};
 
 use crate::destinatarios::{NovoDestinatario, atualizar_destinatario_em, inserir_destinatario_em};
-use crate::empresas::{Ambiente, NovaEmpresa, atualizar_empresa_tx, id_pelo_cnpj, inserir_empresa_em};
-use crate::numeracao::{NUMERO_MAXIMO, Numeracao, SERIE_MAXIMA, gravar_numeracao};
+use crate::empresas::{
+    Ambiente, Empresa, NovaEmpresa, ambiente_do_emitente, atualizar_empresa_tx, id_pelo_cnpj, inserir_empresa_em,
+};
+use crate::numeracao::{NUMERO_MAXIMO, Numeracao, SERIE_MAXIMA, conferir_numeracao, gravar_numeracao};
 use crate::pacote::{
     DestinatarioExportado, EmpresaExportada, NumeracaoExportada, Pacote, ProdutoExportado, formulario_destinatario,
     formulario_empresa, formulario_produto,
@@ -21,6 +23,9 @@ use crate::{Banco, ErroBanco, Resultado, agora, auditar_em};
 /// Motivo da recusa da emissão pelo emitente marcado (R6).
 pub const MENSAGEM_CONFERIR_NUMERACAO: &str = "confira a numeração deste emitente antes de emitir: ele foi importado de \
      outra máquina, que pode ter emitido números depois da exportação";
+
+/// `cStat` da SEFAZ em operação: a conferência em Produção só passa com ele (R8).
+pub const STATUS_EM_OPERACAO: u16 = 107;
 
 /// Uma linha da prévia da importação (R5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -343,6 +348,46 @@ impl Banco {
         }
         tx.commit().await?;
         Ok(importadas)
+    }
+
+    /// "Conferir numeração" (R7): grava a série e o próximo número do ambiente atual pelas regras
+    /// de [`Banco::alterar_numeracao`] (o número só sobe a partir do que veio no arquivo; a série
+    /// fica fixa depois da primeira nota) e tira a marca. Em Produção, exige o `cStat` 107 da
+    /// consulta feita na hora (R8); o serviço confere as outras travas da ativação antes.
+    pub async fn conferir_numeracao_importada(
+        &self,
+        empresa_id: i64,
+        nova: Numeracao,
+        c_stat: Option<u16>,
+    ) -> Resultado<Empresa> {
+        let mut tx = self.transacao().await?;
+        if !conferir_pendente(&mut tx, empresa_id).await? {
+            return Err(ErroBanco::Regra("a numeração deste emitente já foi conferida".into()));
+        }
+        let ambiente = ambiente_do_emitente(&mut tx, empresa_id).await?;
+        if ambiente == Ambiente::Producao && c_stat != Some(STATUS_EM_OPERACAO) {
+            return Err(ErroBanco::Regra(
+                "em Produção, a conferência exige o status 107 da SEFAZ-SP consultado agora".into(),
+            ));
+        }
+        conferir_numeracao(&mut tx, empresa_id, ambiente, nova).await?;
+        gravar_numeracao(&mut tx, empresa_id, ambiente, nova).await?;
+        sqlx::query("UPDATE empresa SET conferir_numeracao = 0 WHERE id = ?")
+            .bind(empresa_id)
+            .execute(&mut *tx)
+            .await?;
+        let mut detalhe = format!(
+            "ambiente {}; série {}; próximo número {}",
+            ambiente.texto(),
+            nova.serie,
+            nova.proximo_numero
+        );
+        if let Some(c) = c_stat.filter(|_| ambiente == Ambiente::Producao) {
+            detalhe.push_str(&format!("; status cStat {c}"));
+        }
+        auditar_em(&mut tx, "numeracao_conferida", empresa_id, &detalhe).await?;
+        tx.commit().await?;
+        self.empresa(empresa_id).await
     }
 
     /// Empresa nova (R6): no ambiente e com as datas do arquivo, a numeração de cada ambiente, os

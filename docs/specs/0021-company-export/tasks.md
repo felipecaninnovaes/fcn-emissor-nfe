@@ -57,7 +57,7 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
     - `desempenho_5_empresas_10_mil_produtos` (`#[ignore]`).
   - Verificar: `just test -p nfe-db transferencia`
 
-- [ ] **T6** — Conferência da numeração no banco
+- [x] **T6** — Conferência da numeração no banco
   - Requisitos: R7, R11 (auditoria da conferência)
   - Arquivos: `crates/nfe-db/src/transferencia.rs` (`conferir_numeracao_importada`), `crates/nfe-db/tests/transferencia.rs`
   - Teste:
@@ -112,3 +112,4 @@ Cada tarefa é um commit, termina com `just check` verde e tem um teste que a pr
 - T3: a importação de empresa que já existe fica recusada até a T4. `inserir_empresa_em` não audita (o cadastro audita `empresa_cadastrada`, a importação `empresa_importada`); `id_pelo_cnpj` é usada pela prévia e pela importação.
 - T4: sem data no arquivo e com a alíquota informada, a data das alíquotas é a da importação. Na empresa que já existe, a situação de cada item vem do arquivo (sem registro próprio de desativação na auditoria; fica o `produto_editado`/`destinatario_editado`).
 - T5: o comportamento entrou com a T3 (validação antes da transação); a T5 só acrescenta os testes. O de desempenho levou 2,3 s em debug.
+- T6: em Produção, o banco também recusa a conferência sem o `cStat` 107 (defesa; as outras travas ficam no serviço, T8). Devolve a `Empresa` atualizada.

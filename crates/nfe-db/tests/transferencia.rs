@@ -613,3 +613,133 @@ async fn desempenho_5_empresas_10_mil_produtos() {
     assert_eq!(contagens(&destino).await.1, 10_000);
     assert!(tempo < std::time::Duration::from_secs(10), "{tempo:?}");
 }
+
+/// Importa o emitente `a` de uma origem com numeração de Homologação 1/42; devolve o banco de
+/// destino e o id da empresa importada, marcada.
+async fn importada_marcada() -> (Banco, i64) {
+    let (origem, a, _) = banco_com_empresas().await;
+    emitente_da_ca1(&origem, a).await;
+    let pacote = pacote_de(&origem, a).await;
+    let destino = Banco::em_memoria().await.unwrap();
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let id = destino.empresas(false).await.unwrap()[0].id;
+    (destino, id)
+}
+
+const SERIE_1_50: Numeracao = Numeracao {
+    serie: 1,
+    proximo_numero: 50,
+};
+
+/// CA8: conferir 1/50 grava a numeração do ambiente atual, tira a marca e libera a reserva.
+#[tokio::test]
+async fn ca8_conferir_grava_e_tira_a_marca() {
+    let (destino, id) = importada_marcada().await;
+    let empresa = destino
+        .conferir_numeracao_importada(id, SERIE_1_50, None)
+        .await
+        .unwrap();
+    assert!(!empresa.conferir_numeracao);
+    assert_eq!(destino.numeracao(id, Ambiente::Homologacao).await.unwrap(), SERIE_1_50);
+    let registro = destino.auditoria(1).await.unwrap().remove(0);
+    assert_eq!(registro.1, "numeracao_conferida");
+    assert_eq!(
+        registro.3.as_deref(),
+        Some("ambiente homologacao; série 1; próximo número 50")
+    );
+    // A emissão volta: a reserva do número passa.
+    emitir(&destino, id, "35261211222333000181550010000000501000000501").await;
+    assert_eq!(
+        destino
+            .numeracao(id, Ambiente::Homologacao)
+            .await
+            .unwrap()
+            .proximo_numero,
+        51
+    );
+}
+
+/// CA9: mudar a numeração pelo cadastro não tira a marca.
+#[tokio::test]
+async fn ca9_alterar_numeracao_mantem_a_marca() {
+    let (destino, id) = importada_marcada().await;
+    destino
+        .alterar_numeracao(id, Ambiente::Homologacao, SERIE_1_50)
+        .await
+        .unwrap();
+    assert!(destino.empresa(id).await.unwrap().conferir_numeracao);
+    let erro = destino
+        .reservar_numero(id, Ambiente::Homologacao, 1, 50, &dados_da_nota("x"))
+        .await
+        .unwrap_err();
+    assert_eq!(erro.to_string(), nfe_db::transferencia::MENSAGEM_CONFERIR_NUMERACAO);
+}
+
+/// R7: o número não desce abaixo do que veio no arquivo; a série e o número fora da faixa são
+/// recusados; a marca fica.
+#[tokio::test]
+async fn conferir_recusa_numero_menor_que_o_do_arquivo() {
+    let (destino, id) = importada_marcada().await;
+    for errada in [
+        Numeracao {
+            serie: 1,
+            proximo_numero: 41,
+        },
+        Numeracao {
+            serie: 890,
+            proximo_numero: 50,
+        },
+        Numeracao {
+            serie: 1,
+            proximo_numero: 0,
+        },
+    ] {
+        assert!(matches!(
+            destino.conferir_numeracao_importada(id, errada, None).await,
+            Err(ErroBanco::Regra(_))
+        ));
+    }
+    assert!(destino.empresa(id).await.unwrap().conferir_numeracao);
+    // O mesmo número do arquivo é aceito.
+    let mesma = Numeracao {
+        serie: 1,
+        proximo_numero: 42,
+    };
+    destino.conferir_numeracao_importada(id, mesma, None).await.unwrap();
+}
+
+/// R7: sem a marca, não há o que conferir; em Produção, só com o status 107.
+#[tokio::test]
+async fn conferir_sem_marca_recusa() {
+    let (destino, id, _) = banco_com_empresas().await;
+    let erro = destino
+        .conferir_numeracao_importada(id, SERIE_1_50, None)
+        .await
+        .unwrap_err();
+    assert!(erro.to_string().contains("já foi conferida"), "{erro}");
+
+    let (origem, a, _) = banco_com_empresas().await;
+    let mut pacote = pacote_de(&origem, a).await;
+    pacote.empresas[0].ambiente = Ambiente::Producao;
+    let destino = Banco::em_memoria().await.unwrap();
+    destino.importar_empresas(&pacote, &cnpjs(&pacote)).await.unwrap();
+    let id = destino.empresas(false).await.unwrap()[0].id;
+    for c_stat in [None, Some(108)] {
+        assert!(
+            destino
+                .conferir_numeracao_importada(id, SERIE_1_50, c_stat)
+                .await
+                .is_err()
+        );
+    }
+    assert!(destino.empresa(id).await.unwrap().conferir_numeracao);
+    destino
+        .conferir_numeracao_importada(id, SERIE_1_50, Some(107))
+        .await
+        .unwrap();
+    assert_eq!(destino.numeracao(id, Ambiente::Producao).await.unwrap(), SERIE_1_50);
+    assert_eq!(
+        destino.auditoria(1).await.unwrap()[0].3.as_deref(),
+        Some("ambiente producao; série 1; próximo número 50; status cStat 107")
+    );
+}
