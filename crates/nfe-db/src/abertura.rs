@@ -31,8 +31,23 @@ fn opcoes_sem_log(caminho: &Path) -> SqliteConnectOptions {
         .disable_statement_logging()
 }
 
+/// Inicializa o OpenSSL do SQLCipher sem registrar a limpeza dele no `atexit`; chamar antes da
+/// primeira conexão.
+///
+/// Sem isso, o SQLCipher inicializa o OpenSSL na primeira chave que deriva, com a limpeza no
+/// `atexit`. Cada thread que usou o OpenSSL (os workers do sqlx, que não são esperados ao fechar o
+/// pool nem ao descartá-lo) roda um destrutor dele quando termina; se uma termina enquanto o `exit`
+/// do processo faz a limpeza, os dois liberam a mesma memória e o processo cai com SIGSEGV ou
+/// SIGABRT depois de ter feito tudo. Sem a limpeza, a memória fica para o sistema recolher na
+/// saída. O `openssl-sys` inicializa assim mesmo (por isso ele, e não uma chamada própria); a
+/// inicialização vale uma vez só, então esta precisa vir antes da do SQLCipher.
+pub(crate) fn iniciar_openssl() {
+    openssl_sys::init();
+}
+
 /// `criar`: só na criação do banco; ao abrir, um arquivo que falta não vira banco vazio.
 pub(crate) fn opcoes_do_arquivo(caminho: &Path, chave_hex: Option<&str>, criar: bool) -> SqliteConnectOptions {
+    iniciar_openssl();
     let opcoes = opcoes_sem_log(caminho)
         .create_if_missing(criar)
         .journal_mode(SqliteJournalMode::Wal)

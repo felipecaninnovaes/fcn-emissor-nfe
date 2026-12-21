@@ -19,6 +19,9 @@ sha2 = "0.11.0"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite-unbundled", "migrate", "macros", "chrono"] }
 # SQLCipher embutido (OpenSSL compilado junto): o banco é cifrado em repouso com a chave do cofre.
 libsqlite3-sys = { version = "0.30.1", features = ["bundled-sqlcipher-vendored-openssl"] }
+# O mesmo OpenSSL que o SQLCipher acima já traz: só para inicializá-lo sem a limpeza no `atexit`
+# (ver `abertura::iniciar_openssl`).
+openssl-sys = "0.9.118"
 thiserror = "2.0.21"
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros"] }
 zeroize = "1.9.1"
