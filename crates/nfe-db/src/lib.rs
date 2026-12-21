@@ -243,6 +243,20 @@ mod testes {
         dir
     }
 
+    /// O arquivo que o fechamento do banco apaga já sumiu? No Windows, o arquivo apagado pelo
+    /// SQLite segue visível enquanto outro processo (o antivírus do runner) o mantém aberto, e some
+    /// quando ele o solta: lá espera até 30 s. Nos outros sistemas, confere na hora.
+    fn sumiu(caminho: &std::path::Path) -> bool {
+        #[cfg(windows)]
+        for _ in 0..600 {
+            if !caminho.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        !caminho.exists()
+    }
+
     fn sha256(caminho: &std::path::Path) -> Vec<u8> {
         Sha256::digest(std::fs::read(caminho).unwrap()).to_vec()
     }
@@ -318,7 +332,7 @@ mod testes {
             .unwrap();
         banco.fechar().await;
         // `fechar` já incorporou o `-wal` ao `.db`: o hash é o do arquivo quieto.
-        assert!(!dir.join("emissor-nfe.db-wal").exists(), "o WAL não foi fechado");
+        assert!(sumiu(&dir.join("emissor-nfe.db-wal")), "o WAL não foi fechado");
         let cofre = dir.join("emissor-nfe.cofre");
         let antes = (sha256(&caminho), sha256(&cofre));
 
@@ -353,7 +367,7 @@ mod testes {
                 let mut extra = caminho.clone().into_os_string();
                 extra.push(sufixo);
                 assert!(
-                    !std::path::Path::new(&extra).exists(),
+                    sumiu(std::path::Path::new(&extra)),
                     "abertura {i}: o {sufixo} ficou depois de fechar"
                 );
             }
