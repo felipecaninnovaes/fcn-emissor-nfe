@@ -24,7 +24,7 @@ pub mod transferencia;
 use std::str::FromStr;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{Row, SqlitePool};
+use sqlx::{ConnectOptions, Connection, Row, SqlitePool};
 
 pub use cofre::{CabecalhoCofre, Cofre, ErroCofre};
 
@@ -72,6 +72,8 @@ pub fn data_gravada(momento: chrono::DateTime<chrono::Utc>) -> String {
 #[derive(Clone)]
 pub struct Banco {
     pool: SqlitePool,
+    /// Banco em arquivo (não em memória): ao fechar, o `-wal` tem de ser incorporado ao `.db`.
+    em_arquivo: bool,
 }
 
 impl Banco {
@@ -86,7 +88,15 @@ impl Banco {
     }
 
     pub(crate) fn com_pool(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            em_arquivo: false,
+        }
+    }
+
+    /// Como [`Banco::com_pool`], para o pool de um arquivo do banco.
+    pub(crate) fn com_pool_de_arquivo(pool: SqlitePool) -> Self {
+        Self { pool, em_arquivo: true }
     }
 
     /// Migrações pendentes.
@@ -95,9 +105,26 @@ impl Banco {
         Ok(())
     }
 
-    /// Fecha as conexões (e com elas o acesso ao arquivo cifrado).
+    /// Fecha as conexões (e com elas o acesso ao arquivo cifrado). Num banco em arquivo, só volta
+    /// com o `-wal` incorporado ao `.db` e apagado, para quem copiar o `.db` logo depois levar tudo.
+    ///
+    /// O `close` do pool não basta. A conexão que acabou de ser liberada volta ao pool numa tarefa
+    /// à parte do sqlx; com o pool já fechado, ela se fecha ali, ao mesmo tempo que o `close` fecha
+    /// as ociosas. No modo WAL cada conexão aberta segura uma trava compartilhada no `.db`, e quem
+    /// fecha só faz o checkpoint e apaga o `-wal` se conseguir a trava exclusiva: fechando juntas,
+    /// nenhuma consegue, e o `-wal` fica no disco com dados que o `.db` ainda não tem. Por isso,
+    /// depois do `close` (que espera todas fecharem), uma conexão abre o arquivo sozinha e fecha:
+    /// sendo a única, ela faz o checkpoint e apaga o `-wal` e o `-shm`.
     pub async fn fechar(&self) {
         self.pool.close().await;
+        if !self.em_arquivo {
+            return;
+        }
+        let opcoes = self.pool.connect_options().as_ref().clone().create_if_missing(false);
+        // Falhar aqui não perde nada: o `-wal` fica e o SQLite o incorpora na próxima abertura.
+        if let Ok(conexao) = opcoes.connect().await {
+            let _ = conexao.close().await;
+        }
     }
 
     pub(crate) fn pool(&self) -> &SqlitePool {
@@ -289,17 +316,8 @@ mod testes {
             .await
             .unwrap();
         banco.fechar().await;
-        // O `close` do sqlx devolve antes de a última conexão terminar o checkpoint do WAL: espera
-        // o `-wal` sumir para o hash ser o do arquivo já quieto. No runner do CI isso já passou de
-        // 5 s; a espera sai assim que o arquivo some.
-        let wal = dir.join("emissor-nfe.db-wal");
-        for _ in 0..600 {
-            if !wal.exists() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert!(!wal.exists(), "o WAL não foi fechado");
+        // `fechar` já incorporou o `-wal` ao `.db`: o hash é o do arquivo quieto.
+        assert!(!dir.join("emissor-nfe.db-wal").exists(), "o WAL não foi fechado");
         let cofre = dir.join("emissor-nfe.cofre");
         let antes = (sha256(&caminho), sha256(&cofre));
 
@@ -310,6 +328,46 @@ mod testes {
         assert!(matches!(erro, ErroBanco::Cofre(ErroCofre::SenhaIncorreta)));
         assert_eq!(erro.to_string(), "senha mestra incorreta");
         assert_eq!((sha256(&caminho), sha256(&cofre)), antes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `fechar` só volta com o `-wal` incorporado ao `.db` e apagado: quem copia só o `.db` (e o
+    /// `.cofre`) logo depois leva tudo. Uma conexão recém-liberada fecha ao mesmo tempo que as
+    /// ociosas, e então nenhuma fazia o checkpoint; a corrida perde em cerca de 2 de cada 3
+    /// aberturas, daí as repetições.
+    #[tokio::test]
+    async fn fechar_deixa_tudo_no_arquivo_do_banco() {
+        let dir = pasta_temp("fechar-wal");
+        for i in 0..5 {
+            let caminho = dir.join(format!("b{i}.db"));
+            let (banco, _) = Banco::criar_protegido_rapido(caminho.clone(), "senha-mestra")
+                .await
+                .unwrap();
+            banco
+                .definir_configuracao("marca", &format!("valor-{i}"))
+                .await
+                .unwrap();
+            banco.fechar().await;
+            for sufixo in ["-wal", "-shm"] {
+                let mut extra = caminho.clone().into_os_string();
+                extra.push(sufixo);
+                assert!(
+                    !std::path::Path::new(&extra).exists(),
+                    "abertura {i}: o {sufixo} ficou depois de fechar"
+                );
+            }
+
+            // Só o `.db` e o `.cofre`, em outra pasta: o valor gravado tem de estar lá.
+            let copia = dir.join(format!("copia{i}"));
+            std::fs::create_dir_all(&copia).unwrap();
+            std::fs::copy(&caminho, copia.join("b.db")).unwrap();
+            std::fs::copy(dir.join(format!("b{i}.cofre")), copia.join("b.cofre")).unwrap();
+            let (copiado, _) = Banco::abrir_protegido(copia.join("b.db"), "senha-mestra".into())
+                .await
+                .unwrap();
+            assert_eq!(copiado.configuracao("marca").await.unwrap(), Some(format!("valor-{i}")));
+            copiado.fechar().await;
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

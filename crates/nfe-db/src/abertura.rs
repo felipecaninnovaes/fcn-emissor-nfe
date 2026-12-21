@@ -122,7 +122,7 @@ impl Banco {
             pool.close().await;
             return Err(erro_ao_abrir(e));
         }
-        let banco = Self::com_pool(pool);
+        let banco = Self::com_pool_de_arquivo(pool);
         banco.preparar().await?;
         Ok(banco)
     }
