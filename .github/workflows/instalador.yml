@@ -75,7 +75,7 @@ jobs:
       # tenta "atualizar" apagando um arquivo que não existe e o job falha (macOS, v1.11.0).
       # Pelo menos a v2.91.1: a imagem do Windows deixou de trazer o unzip, e as versões anteriores
       # falham com "unzip: command not found"; desta em diante o action usa o 7z (v1.24.0).
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-binstall,just
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -169,7 +169,7 @@ jobs:
           cat publicar/latest.json
           ls publicar
 
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: publicar/*
           generate_release_notes: true
