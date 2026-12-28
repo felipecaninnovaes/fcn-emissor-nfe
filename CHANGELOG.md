@@ -14,6 +14,7 @@ Todas as mudanças relevantes para usuários deste projeto. Formato baseado em [
 
 ### Fixed
 - "Bloquear" deixa todos os dados no arquivo `emissor-nfe.db`. Antes, parte podia ficar no `emissor-nfe.db-wal` ao lado, e quem copiasse só o `.db` (com o `.cofre`) logo depois levava o banco sem as últimas gravações.
+- Diálogo de produto mais largo, como o de destinatário: Código e Descrição, e os percentuais do ICMS no Regime Normal, ficam lado a lado, e sobra mais espaço para as opções longas das listas.
 
 ## [0.2.0] - 2026-12-18
 
