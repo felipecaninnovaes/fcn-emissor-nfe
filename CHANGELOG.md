@@ -4,8 +4,19 @@ Todas as mudanças relevantes para usuários deste projeto. Formato baseado em [
 
 ## [Unreleased]
 
+### Added
+- Exportar e importar empresas entre computadores: "Exportar empresas…" na tela Emitentes grava um arquivo `.nfeemp` com os emitentes marcados, os produtos e os destinatários (ativos e inativos, com a tributação) e a numeração de cada ambiente, cifrado com uma senha da exportação própria, com as regras da senha mestra; a própria senha mestra é recusada. O arquivo não leva notas, certificados nem o responsável técnico. "Importar empresas…" abre o arquivo com essa senha e mostra uma prévia com cada empresa como **nova** ou **já existe**:
+  - a nova entra no ambiente que tinha na origem, com a numeração do arquivo;
+  - a que já existe tem os dados, os produtos (pelo código) e os destinatários (pelo documento) atualizados, sem mudar o ambiente, a numeração, os certificados nem as notas daqui, e volta ativa se estava desativada.
+
+  A importação é tudo ou nada: um item inválido não grava nada, e a mensagem diz a empresa e o item. A exportação faz a mesma conferência e recusa, com a empresa e o item, um cadastro que a importação não aceitaria (por exemplo, um produto sem CST do ICMS num emitente que passou ao Regime Normal). Senha errada, arquivo corrompido, de outro formato ou de versão mais nova recusam com uma mensagem para cada caso.
+- "Conferir numeração" do emitente importado: a empresa nova só emite depois que o operador confirma a série e o próximo número (a outra máquina pode ter emitido depois da exportação). Até lá, Revisar, Confirmar e "Corrigir e reenviar" recusam, e a lista de emitentes mostra "Conferir numeração". Em Produção, a conferência pede o CNPJ digitado e passa pelas mesmas travas da ativação: certificado válido, responsável técnico e status 107 da SEFAZ-SP de Produção, consultado na hora.
+
 ### Changed
 - Cadastro de produto mais largo e em blocos: "Produto" (código, descrição, NCM, unidade e preço), "ICMS e CFOP", "IBS e CBS" (com a atividade no Simples) e "Informações adicionais". Os campos e as regras não mudam.
+
+### Fixed
+- "Bloquear" deixa todos os dados no arquivo `emissor-nfe.db`. Antes, parte podia ficar no `emissor-nfe.db-wal` ao lado, e quem copiasse só o `.db` (com o `.cofre`) logo depois levava o banco sem as últimas gravações.
 
 ## [0.2.0] - 2026-12-18
 

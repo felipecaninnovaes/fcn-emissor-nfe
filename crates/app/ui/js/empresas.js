@@ -53,6 +53,10 @@ function renderizar() {
         <td class="dado">${esc(formatarCnpj(e.cnpj))}</td>
         <td>${esc(e.razao_social)}${e.ativa ? "" : ` <span class="selo cancelada">Desativado</span>`}${
           e.ambiente === "producao" ? ` <span class="selo producao">Produção</span>` : ""
+        }${
+          e.conferir_numeracao
+            ? ` <span class="selo incerta" title="Importado de outra máquina: abra o emitente e confira a numeração antes de emitir">Conferir numeração</span>`
+            : ""
         }</td>
         <td title="${esc(e.certificado ? `Titular: ${e.certificado.titular}` : "Importe o certificado A1")}">${celulaCertificado(e.certificado)}</td>
         <td><div class="acoes-linha">${acoes}</div></td>

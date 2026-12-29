@@ -436,6 +436,40 @@ pub(crate) async fn inserir_produto_em(
     Ok(id)
 }
 
+/// Grava o produto `id` do emitente na transação (dados e tributação inteira), com a auditoria da
+/// edição. O diálogo e a importação de empresas (spec 0021, R9) gravam do mesmo jeito.
+pub(crate) async fn atualizar_produto_em(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    empresa_id: i64,
+    dados: &NovoProduto,
+) -> Resultado<()> {
+    codigo_repetido(tx, empresa_id, &dados.codigo, Some(id)).await?;
+    sqlx::query(
+        "UPDATE produto SET codigo = ?, descricao = ?, ncm = ?, unidade = ?, preco_e4 = ?, c_ativ_sn = ?,
+             atualizado_em = ?
+         WHERE id = ?",
+    )
+    .bind(&dados.codigo)
+    .bind(&dados.descricao)
+    .bind(dados.ncm.as_str())
+    .bind(&dados.unidade)
+    .bind(preco(dados.preco_e4)?)
+    .bind(dados.atividade_simples.codigo())
+    .bind(agora())
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    gravar_tributacao(tx, id, dados).await?;
+    auditar_em(
+        tx,
+        "produto_editado",
+        empresa_id,
+        &format!("produto {id} ({})", dados.codigo),
+    )
+    .await
+}
+
 impl Banco {
     pub async fn cadastrar_produto(&self, empresa_id: i64, novo: &NovoProduto) -> Resultado<Produto> {
         self.empresa(empresa_id).await?;
@@ -516,30 +550,7 @@ impl Banco {
     pub async fn atualizar_produto(&self, id: i64, dados: &NovoProduto) -> Resultado<Produto> {
         let atual = self.produto(id).await?;
         let mut tx = self.transacao().await?;
-        codigo_repetido(&mut tx, atual.empresa_id, &dados.codigo, Some(id)).await?;
-        sqlx::query(
-            "UPDATE produto SET codigo = ?, descricao = ?, ncm = ?, unidade = ?, preco_e4 = ?, c_ativ_sn = ?,
-                 atualizado_em = ?
-             WHERE id = ?",
-        )
-        .bind(&dados.codigo)
-        .bind(&dados.descricao)
-        .bind(dados.ncm.as_str())
-        .bind(&dados.unidade)
-        .bind(preco(dados.preco_e4)?)
-        .bind(dados.atividade_simples.codigo())
-        .bind(agora())
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        gravar_tributacao(&mut tx, id, dados).await?;
-        auditar_em(
-            &mut tx,
-            "produto_editado",
-            atual.empresa_id,
-            &format!("produto {id} ({})", dados.codigo),
-        )
-        .await?;
+        atualizar_produto_em(&mut tx, id, atual.empresa_id, dados).await?;
         tx.commit().await?;
         self.produto(id).await
     }

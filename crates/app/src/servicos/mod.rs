@@ -14,3 +14,4 @@ pub mod exportar;
 pub mod importacao;
 pub mod notas;
 pub mod status;
+pub mod transferencia;

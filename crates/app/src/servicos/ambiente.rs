@@ -17,7 +17,7 @@ use nfe_xml::{ler_status, pedido_status};
 use super::cancelamento::certificado_valido;
 use super::status::tipo_da_falha;
 use crate::estado::EmAndamento;
-use crate::{Estado, R, texto};
+use crate::{Estado, R, Sessao, texto};
 
 /// O que o diálogo "Ativar Produção" mostra (R3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,7 +49,7 @@ pub async fn preparar_ativacao(estado: &Estado, empresa_id: i64) -> R<PreparoAti
 
 /// O CNPJ digitado confere com o cadastrado: só letras e números contam, sem diferenciar
 /// maiúsculas de minúsculas (CNPJ alfanumérico).
-fn cnpj_confere(digitado: &str, cadastrado: &str) -> bool {
+pub(crate) fn cnpj_confere(digitado: &str, cadastrado: &str) -> bool {
     let normalizado: String = digitado
         .chars()
         .filter(char::is_ascii_alphanumeric)
@@ -70,6 +70,112 @@ async fn recusar(banco: &Banco, empresa_id: i64, motivo: &str, mensagem: String)
         "ativação da Produção recusada"
     );
     mensagem
+}
+
+/// O que passa pelas pré-condições da Produção (R4): a ativação e a conferência da numeração de
+/// uma empresa importada em Produção (spec 0021, R8). Só muda o texto das mensagens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Operacao {
+    Ativacao,
+    Conferencia,
+}
+
+impl Operacao {
+    fn antes_de(self) -> &'static str {
+        match self {
+            Self::Ativacao => "ativar a Produção",
+            Self::Conferencia => "conferir a numeração em Produção",
+        }
+    }
+
+    fn consequencia(self) -> &'static str {
+        match self {
+            Self::Ativacao => "a Produção não foi ativada",
+            Self::Conferencia => "a numeração não foi conferida",
+        }
+    }
+}
+
+/// Por que as pré-condições da Produção não passaram.
+pub(crate) enum Falha {
+    /// Recusa que vai para a auditoria (`motivo`) e para o usuário (`mensagem`).
+    Recusa { motivo: String, mensagem: String },
+    /// Erro do banco, sem auditoria.
+    Erro(String),
+}
+
+fn recusa(motivo: impl Into<String>, mensagem: impl Into<String>) -> Falha {
+    Falha::Recusa {
+        motivo: motivo.into(),
+        mensagem: mensagem.into(),
+    }
+}
+
+/// Pré-condições da Produção (R4), na ordem: responsável técnico, certificado ativo na validade e
+/// status 107 da SEFAZ-SP de Produção, consultado agora. Devolve o `cStat`. A confirmação pelo CNPJ
+/// fica com quem chama, antes.
+pub(crate) async fn exigir_producao<S, F>(
+    sessao: &Sessao,
+    empresa_id: i64,
+    agora: DateTime<Utc>,
+    cliente: F,
+    operacao: Operacao,
+) -> Result<u16, Falha>
+where
+    S: Sefaz,
+    F: FnOnce(&CertificadoA1, Ambiente) -> R<S>,
+{
+    let banco = &sessao.banco;
+    if banco
+        .responsavel_tecnico()
+        .await
+        .map_err(|e| Falha::Erro(texto(e)))?
+        .is_none()
+    {
+        return Err(recusa(
+            "responsável técnico não cadastrado",
+            format!("configure o responsável técnico antes de {}", operacao.antes_de()),
+        ));
+    }
+    let certificado = certificado_valido(sessao, empresa_id, agora)
+        .await
+        .map_err(|e| recusa(e.clone(), e))?;
+    let sefaz =
+        cliente(&certificado, Ambiente::Producao).map_err(|e| recusa("cliente da SEFAZ de Produção não montado", e))?;
+    let pedido = pedido_status(Ambiente::Producao, Uf::Sp);
+    let resposta = sefaz.enviar(Servico::StatusServico, &pedido).await.map_err(|e| {
+        recusa(
+            format!("status da SEFAZ de Produção: falha: {}", tipo_da_falha(&e)),
+            format!(
+                "a SEFAZ de Produção não respondeu ao status ({e}); {}",
+                operacao.consequencia()
+            ),
+        )
+    })?;
+    let retorno = ler_status(&resposta).map_err(|e| {
+        recusa(
+            "status da SEFAZ de Produção: falha: resposta ilegível",
+            format!(
+                "resposta da SEFAZ de Produção ilegível ({e}); {}",
+                operacao.consequencia()
+            ),
+        )
+    })?;
+    let c_stat = retorno.situacao.c_stat;
+    if c_stat != 107 {
+        return Err(recusa(
+            format!(
+                "status da SEFAZ de Produção: cStat {c_stat} ({})",
+                retorno.situacao.x_motivo
+            ),
+            format!(
+                "a SEFAZ de Produção respondeu cStat {c_stat}: {}; {}",
+                retorno.situacao.x_motivo,
+                operacao.consequencia()
+            ),
+        ));
+    }
+    Ok(c_stat)
 }
 
 /// Ativa a Produção com a numeração dada (R3, R4). `cnpj_digitado` é a confirmação do diálogo e
@@ -128,55 +234,11 @@ where
     if let Some(pendencia) = banco.envio_sem_resposta(empresa_id).await.map_err(texto)? {
         return Err(recusar(banco, empresa_id, &pendencia, pendencia.clone()).await);
     }
-    if banco.responsavel_tecnico().await.map_err(texto)?.is_none() {
-        let motivo = "responsável técnico não cadastrado";
-        return Err(recusar(
-            banco,
-            empresa_id,
-            motivo,
-            "configure o responsável técnico antes de ativar a Produção".into(),
-        )
-        .await);
-    }
-    let certificado = match certificado_valido(&sessao, empresa_id, agora).await {
+    let c_stat = match exigir_producao(&sessao, empresa_id, agora, cliente, Operacao::Ativacao).await {
         Ok(c) => c,
-        Err(e) => return Err(recusar(banco, empresa_id, &e, e.clone()).await),
+        Err(Falha::Erro(e)) => return Err(e),
+        Err(Falha::Recusa { motivo, mensagem }) => return Err(recusar(banco, empresa_id, &motivo, mensagem).await),
     };
-    let sefaz = match cliente(&certificado, Ambiente::Producao) {
-        Ok(s) => s,
-        Err(e) => {
-            return Err(recusar(banco, empresa_id, "cliente da SEFAZ de Produção não montado", e).await);
-        }
-    };
-    let pedido = pedido_status(Ambiente::Producao, Uf::Sp);
-    let resposta = match sefaz.enviar(Servico::StatusServico, &pedido).await {
-        Ok(r) => r,
-        Err(e) => {
-            let motivo = format!("status da SEFAZ de Produção: falha: {}", tipo_da_falha(&e));
-            let mensagem = format!("a SEFAZ de Produção não respondeu ao status ({e}); a Produção não foi ativada");
-            return Err(recusar(banco, empresa_id, &motivo, mensagem).await);
-        }
-    };
-    let retorno = match ler_status(&resposta) {
-        Ok(r) => r,
-        Err(e) => {
-            let motivo = "status da SEFAZ de Produção: falha: resposta ilegível";
-            let mensagem = format!("resposta da SEFAZ de Produção ilegível ({e}); a Produção não foi ativada");
-            return Err(recusar(banco, empresa_id, motivo, mensagem).await);
-        }
-    };
-    let c_stat = retorno.situacao.c_stat;
-    if c_stat != 107 {
-        let motivo = format!(
-            "status da SEFAZ de Produção: cStat {c_stat} ({})",
-            retorno.situacao.x_motivo
-        );
-        let mensagem = format!(
-            "a SEFAZ de Produção respondeu cStat {c_stat}: {}; a Produção não foi ativada",
-            retorno.situacao.x_motivo
-        );
-        return Err(recusar(banco, empresa_id, &motivo, mensagem).await);
-    }
     if let Err(e) = banco.ativar_producao(empresa_id, numeracao, c_stat).await {
         let motivo = texto(e);
         return Err(recusar(banco, empresa_id, &motivo, motivo.clone()).await);

@@ -46,6 +46,9 @@ async fn motivos_de_bloqueio(banco: &Banco, sessao: &Sessao, empresa_id: i64, ag
     if !empresa.ativa {
         motivos.push("o emitente está desativado; reative-o para emitir".into());
     }
+    if empresa.conferir_numeracao {
+        motivos.push(nfe_db::transferencia::MENSAGEM_CONFERIR_NUMERACAO.to_owned());
+    }
     match banco.certificado_ativo(&sessao.cofre, empresa_id).await {
         Ok(c) if c.info().vencido_em(agora) => motivos.push(
             "o certificado ativo está vencido ou fora da validade; importe o certificado novo do emitente".into(),

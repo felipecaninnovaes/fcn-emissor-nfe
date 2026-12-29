@@ -16,13 +16,15 @@ pub mod empresas;
 pub mod importacao;
 pub mod notas;
 pub mod numeracao;
+pub mod pacote;
 pub mod produtos;
 pub mod responsavel;
+pub mod transferencia;
 
 use std::str::FromStr;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{Row, SqlitePool};
+use sqlx::{ConnectOptions, Connection, Row, SqlitePool};
 
 pub use cofre::{CabecalhoCofre, Cofre, ErroCofre};
 
@@ -70,11 +72,14 @@ pub fn data_gravada(momento: chrono::DateTime<chrono::Utc>) -> String {
 #[derive(Clone)]
 pub struct Banco {
     pool: SqlitePool,
+    /// Banco em arquivo (não em memória): ao fechar, o `-wal` tem de ser incorporado ao `.db`.
+    em_arquivo: bool,
 }
 
 impl Banco {
     /// Banco temporário em memória (testes). Sem cifra: não há arquivo.
     pub async fn em_memoria() -> Resultado<Self> {
+        abertura::iniciar_openssl();
         let opcoes = SqliteConnectOptions::from_str("sqlite::memory:")?.foreign_keys(true);
         // Uma conexão só: cada conexão em memória seria um banco diferente.
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opcoes).await?;
@@ -84,7 +89,15 @@ impl Banco {
     }
 
     pub(crate) fn com_pool(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            em_arquivo: false,
+        }
+    }
+
+    /// Como [`Banco::com_pool`], para o pool de um arquivo do banco.
+    pub(crate) fn com_pool_de_arquivo(pool: SqlitePool) -> Self {
+        Self { pool, em_arquivo: true }
     }
 
     /// Migrações pendentes.
@@ -93,9 +106,26 @@ impl Banco {
         Ok(())
     }
 
-    /// Fecha as conexões (e com elas o acesso ao arquivo cifrado).
+    /// Fecha as conexões (e com elas o acesso ao arquivo cifrado). Num banco em arquivo, só volta
+    /// com o `-wal` incorporado ao `.db` e apagado, para quem copiar o `.db` logo depois levar tudo.
+    ///
+    /// O `close` do pool não basta. A conexão que acabou de ser liberada volta ao pool numa tarefa
+    /// à parte do sqlx; com o pool já fechado, ela se fecha ali, ao mesmo tempo que o `close` fecha
+    /// as ociosas. No modo WAL cada conexão aberta segura uma trava compartilhada no `.db`, e quem
+    /// fecha só faz o checkpoint e apaga o `-wal` se conseguir a trava exclusiva: fechando juntas,
+    /// nenhuma consegue, e o `-wal` fica no disco com dados que o `.db` ainda não tem. Por isso,
+    /// depois do `close` (que espera todas fecharem), uma conexão abre o arquivo sozinha e fecha:
+    /// sendo a única, ela faz o checkpoint e apaga o `-wal` e o `-shm`.
     pub async fn fechar(&self) {
         self.pool.close().await;
+        if !self.em_arquivo {
+            return;
+        }
+        let opcoes = self.pool.connect_options().as_ref().clone().create_if_missing(false);
+        // Falhar aqui não perde nada: o `-wal` fica e o SQLite o incorpora na próxima abertura.
+        if let Ok(conexao) = opcoes.connect().await {
+            let _ = conexao.close().await;
+        }
     }
 
     pub(crate) fn pool(&self) -> &SqlitePool {
@@ -213,6 +243,20 @@ mod testes {
         dir
     }
 
+    /// O arquivo que o fechamento do banco apaga já sumiu? No Windows, o arquivo apagado pelo
+    /// SQLite segue visível enquanto outro processo (o antivírus do runner) o mantém aberto, e some
+    /// quando ele o solta: lá espera até 30 s. Nos outros sistemas, confere na hora.
+    fn sumiu(caminho: &std::path::Path) -> bool {
+        #[cfg(windows)]
+        for _ in 0..600 {
+            if !caminho.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        !caminho.exists()
+    }
+
     fn sha256(caminho: &std::path::Path) -> Vec<u8> {
         Sha256::digest(std::fs::read(caminho).unwrap()).to_vec()
     }
@@ -287,17 +331,8 @@ mod testes {
             .await
             .unwrap();
         banco.fechar().await;
-        // O `close` do sqlx devolve antes de a última conexão terminar o checkpoint do WAL: espera
-        // o `-wal` sumir para o hash ser o do arquivo já quieto. No runner do CI isso já passou de
-        // 5 s; a espera sai assim que o arquivo some.
-        let wal = dir.join("emissor-nfe.db-wal");
-        for _ in 0..600 {
-            if !wal.exists() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert!(!wal.exists(), "o WAL não foi fechado");
+        // `fechar` já incorporou o `-wal` ao `.db`: o hash é o do arquivo quieto.
+        assert!(sumiu(&dir.join("emissor-nfe.db-wal")), "o WAL não foi fechado");
         let cofre = dir.join("emissor-nfe.cofre");
         let antes = (sha256(&caminho), sha256(&cofre));
 
@@ -308,6 +343,46 @@ mod testes {
         assert!(matches!(erro, ErroBanco::Cofre(ErroCofre::SenhaIncorreta)));
         assert_eq!(erro.to_string(), "senha mestra incorreta");
         assert_eq!((sha256(&caminho), sha256(&cofre)), antes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `fechar` só volta com o `-wal` incorporado ao `.db` e apagado: quem copia só o `.db` (e o
+    /// `.cofre`) logo depois leva tudo. Uma conexão recém-liberada fecha ao mesmo tempo que as
+    /// ociosas, e então nenhuma fazia o checkpoint; a corrida perde em cerca de 2 de cada 3
+    /// aberturas, daí as repetições.
+    #[tokio::test]
+    async fn fechar_deixa_tudo_no_arquivo_do_banco() {
+        let dir = pasta_temp("fechar-wal");
+        for i in 0..5 {
+            let caminho = dir.join(format!("b{i}.db"));
+            let (banco, _) = Banco::criar_protegido_rapido(caminho.clone(), "senha-mestra")
+                .await
+                .unwrap();
+            banco
+                .definir_configuracao("marca", &format!("valor-{i}"))
+                .await
+                .unwrap();
+            banco.fechar().await;
+            for sufixo in ["-wal", "-shm"] {
+                let mut extra = caminho.clone().into_os_string();
+                extra.push(sufixo);
+                assert!(
+                    sumiu(std::path::Path::new(&extra)),
+                    "abertura {i}: o {sufixo} ficou depois de fechar"
+                );
+            }
+
+            // Só o `.db` e o `.cofre`, em outra pasta: o valor gravado tem de estar lá.
+            let copia = dir.join(format!("copia{i}"));
+            std::fs::create_dir_all(&copia).unwrap();
+            std::fs::copy(&caminho, copia.join("b.db")).unwrap();
+            std::fs::copy(dir.join(format!("b{i}.cofre")), copia.join("b.cofre")).unwrap();
+            let (copiado, _) = Banco::abrir_protegido(copia.join("b.db"), "senha-mestra".into())
+                .await
+                .unwrap();
+            assert_eq!(copiado.configuracao("marca").await.unwrap(), Some(format!("valor-{i}")));
+            copiado.fechar().await;
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -398,6 +473,120 @@ mod testes {
         }
         banco.fechar().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Variável que faz de [`filho_sai_com_o_banco_aberto`] o processo filho de
+    /// [`processo_sai_com_o_banco_aberto`]; guarda a pasta do banco.
+    const FILHO_SAIDA: &str = "NFE_DB_TESTE_FILHO_SAIDA";
+
+    /// O processo termina com threads que usaram o banco cifrado ainda terminando, como os workers
+    /// do sqlx de um pool descartado sem fechar: cada uma usou o OpenSSL (via SQLCipher) e ainda
+    /// roda o destrutor por thread dele quando o `exit` do processo chega. Se o OpenSSL tiver
+    /// registrado a limpeza no `atexit`, as duas coisas liberam a mesma memória e o processo cai
+    /// (SIGSEGV ou SIGABRT) depois de os testes passarem. Sem a correção, quase toda rodada derruba
+    /// algum dos filhos.
+    #[test]
+    fn processo_sai_com_o_banco_aberto() {
+        let dir = pasta_temp("saida");
+        let caminho = dir.join("emissor-nfe.db");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (banco, _) = rt
+            .block_on(Banco::criar_protegido_rapido(caminho.clone(), "senha-mestra"))
+            .unwrap();
+        rt.block_on(banco.fechar());
+        let exe = std::env::current_exe().unwrap();
+        for i in 0..40 {
+            let saida = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "testes::filho_sai_com_o_banco_aberto",
+                    "--ignored",
+                    "--test-threads=1",
+                    "-q",
+                ])
+                .env(FILHO_SAIDA, &dir)
+                .output()
+                .unwrap();
+            assert!(
+                saida.status.success(),
+                "o filho {i} caiu ao sair: {:?}\n{}",
+                saida.status,
+                String::from_utf8_lossy(&saida.stderr)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Filho de [`processo_sai_com_o_banco_aberto`]; sem a variável, não faz nada. Abre o banco
+    /// como o app e, depois, várias threads leem o arquivo cifrado direto pelo SQLCipher (usando o
+    /// OpenSSL, como os workers do sqlx) e terminam no mesmo instante em que o processo sai.
+    #[test]
+    #[ignore = "processo filho de processo_sai_com_o_banco_aberto"]
+    fn filho_sai_com_o_banco_aberto() {
+        let Some(dir) = std::env::var_os(FILHO_SAIDA) else {
+            return;
+        };
+        let caminho = std::path::Path::new(&dir).join("emissor-nfe.db");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (banco, cofre) = rt
+            .block_on(Banco::abrir_protegido(caminho.clone(), "senha-mestra".into()))
+            .unwrap();
+        rt.block_on(banco.fechar());
+        drop(rt);
+
+        let arquivo = std::ffi::CString::new(caminho.to_str().unwrap()).unwrap();
+        let sql = std::ffi::CString::new(format!(
+            "PRAGMA key = \"x'{}'\"; SELECT count(*) FROM configuracao;",
+            cofre.chave_banco_hex().as_str()
+        ))
+        .unwrap();
+        let threads: u64 = 32;
+        let largada = std::sync::Arc::new(std::sync::Barrier::new(threads as usize + 1));
+        let falhou = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for k in 0..threads {
+            let (arquivo, sql) = (arquivo.clone(), sql.clone());
+            let (largada, falhou) = (largada.clone(), falhou.clone());
+            std::thread::spawn(move || {
+                if !ler_pelo_sqlcipher(&arquivo, &sql) {
+                    falhou.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                // Sem pânico antes daqui: a thread que não chegasse prenderia as outras.
+                largada.wait();
+                // Cada thread termina num ponto dos primeiros ~300 µs do `exit`, onde o OpenSSL
+                // faz a limpeza: em algum deles os dois se cruzam.
+                let fim = std::time::Instant::now() + std::time::Duration::from_micros(k * 10);
+                while std::time::Instant::now() < fim {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        largada.wait();
+        std::process::exit(if falhou.load(std::sync::atomic::Ordering::SeqCst) {
+            2
+        } else {
+            0
+        });
+    }
+
+    /// Abre o arquivo com o SQLCipher nesta thread, lê e fecha; `false` se algo falhou.
+    fn ler_pelo_sqlcipher(arquivo: &std::ffi::CStr, sql: &std::ffi::CStr) -> bool {
+        use libsqlite3_sys as ffi;
+        let mut conexao = std::ptr::null_mut();
+        // SAFETY: ponteiros válidos durante as chamadas; a conexão aberta é fechada no fim.
+        unsafe {
+            let aberta = ffi::sqlite3_open_v2(
+                arquivo.as_ptr(),
+                &mut conexao,
+                ffi::SQLITE_OPEN_READWRITE,
+                std::ptr::null(),
+            );
+            let lida = aberta == ffi::SQLITE_OK
+                && ffi::sqlite3_busy_timeout(conexao, 10_000) == ffi::SQLITE_OK
+                && ffi::sqlite3_exec(conexao, sql.as_ptr(), None, std::ptr::null_mut(), std::ptr::null_mut())
+                    == ffi::SQLITE_OK;
+            let fechada = ffi::sqlite3_close(conexao) == ffi::SQLITE_OK;
+            lida && fechada
+        }
     }
 
     #[tokio::test]

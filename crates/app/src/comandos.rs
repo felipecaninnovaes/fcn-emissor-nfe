@@ -18,6 +18,7 @@ use emissor_nfe::servicos::exportar::{self, Exportacao};
 use emissor_nfe::servicos::importacao::{self, Leitura};
 use emissor_nfe::servicos::notas::{self, DetalheNota, Disponibilidade};
 use emissor_nfe::servicos::status::{self, ResultadoStatus};
+use emissor_nfe::servicos::transferencia;
 use emissor_nfe::servicos::{consultas, empresas};
 use emissor_nfe::{Estado, R, raizes, texto, xsd};
 use nfe_cert::CertificadoA1;
@@ -30,8 +31,10 @@ use nfe_db::empresas::{Empresa, FormularioEmpresa};
 use nfe_db::importacao::{Desfecho, LinhaImportacao, ModoExistente, Previa};
 use nfe_db::notas::Nota;
 use nfe_db::numeracao::Numeracao;
+use nfe_db::pacote::EXTENSAO;
 use nfe_db::produtos::FormularioProduto;
 use nfe_db::responsavel::{FormularioResponsavel, ResumoResponsavel};
+use nfe_db::transferencia::{Importada, ItemPrevia};
 use nfe_sefaz::{Ambiente, ClienteSefaz};
 
 /// Roda o trabalho numa thread bloqueante. As migrações do sqlx usam `&mut conexão`, e o rustc não
@@ -816,4 +819,87 @@ mod tests {
         assert_eq!(d["fim"], "2027-01-01T00:00:00-03:00");
         assert_eq!(d["ultimoDia"], "31/12/2026");
     }
+}
+
+// ---------------------------------------------------------------- exportar e importar empresas (spec 0021)
+
+/// "Exportar…" (R1): monta e cifra o pacote das empresas marcadas e só então pede onde salvar, com
+/// o nome sugerido. `false` se o operador cancelar o seletor. A senha não vai para log.
+#[tauri::command]
+pub async fn exportar_empresas(
+    app: AppHandle,
+    estado: State<'_, Estado>,
+    ids: Vec<i64>,
+    senha: String,
+    confirmacao: String,
+) -> R<bool> {
+    let destino = |nome: &str| {
+        // O comando roda fora da thread principal, onde o seletor bloqueante é permitido.
+        app.dialog()
+            .file()
+            .set_title("Salvar a exportação de empresas")
+            .set_file_name(nome)
+            .add_filter("Exportação de empresas", &[EXTENSAO])
+            .blocking_save_file()
+            .and_then(|a| a.into_path().ok())
+    };
+    transferencia::exportar(&estado, &ids, senha, confirmacao, destino).await
+}
+
+/// "Importar empresas…" (R4): escolhe o `.nfeemp`. O caminho fica no lado Rust; a interface recebe
+/// só o índice e o nome. `None` se cancelar.
+#[tauri::command]
+pub async fn escolher_arquivo_empresas(app: AppHandle, estado: State<'_, Estado>) -> R<Option<ArquivoEscolhido>> {
+    estado.sessao()?;
+    let (envio, recebimento) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Importar empresas")
+        .add_filter("Exportação de empresas", &[EXTENSAO])
+        .pick_file(move |a| {
+            let _ = envio.send(a);
+        });
+    let Some(arquivo) = recebimento.await.map_err(texto)? else {
+        return Ok(None);
+    };
+    let caminho = arquivo.into_path().map_err(texto)?;
+    Ok(Some(certificados::registrar_arquivo(&estado, caminho)))
+}
+
+/// Decifra o arquivo escolhido com a senha da exportação e devolve a prévia (R4, R5).
+#[tauri::command]
+pub async fn abrir_arquivo_empresas(estado: State<'_, Estado>, arquivo: usize, senha: String) -> R<Vec<ItemPrevia>> {
+    transferencia::abrir(&estado, arquivo, senha).await
+}
+
+/// "Importar" da prévia (R6, R9, R10): as empresas marcadas, pelo CNPJ.
+#[tauri::command]
+pub async fn importar_empresas(estado: State<'_, Estado>, cnpjs: Vec<String>) -> R<Vec<Importada>> {
+    transferencia::importar(&estado, &cnpjs).await
+}
+
+/// "Cancelar" da prévia: descarta o pacote decifrado.
+#[tauri::command]
+pub fn cancelar_importacao_empresas(estado: State<'_, Estado>) {
+    transferencia::cancelar_importacao(&estado);
+}
+
+/// "Conferir numeração" do emitente importado (R7, R8). Em Produção, o CNPJ digitado e as
+/// pré-condições da ativação, com o status consultado agora; o CNPJ não vai para log nem auditoria.
+#[tauri::command]
+pub async fn conferir_numeracao(
+    estado: State<'_, Estado>,
+    empresa_id: i64,
+    serie: u16,
+    proximo_numero: u32,
+    cnpj: String,
+) -> R<Empresa> {
+    transferencia::conferir_numeracao(
+        &estado,
+        empresa_id,
+        Numeracao { serie, proximo_numero },
+        &cnpj,
+        cliente_sefaz,
+    )
+    .await
 }

@@ -7,6 +7,7 @@ import { iniciarTrava } from "./js/trava.js";
 import "./js/navegacao.js";
 import "./js/empresas.js";
 import "./js/detalhe.js";
+import "./js/transferencia.js";
 import "./js/cadastros.js";
 import "./js/emitir.js";
 import "./js/notas.js";
