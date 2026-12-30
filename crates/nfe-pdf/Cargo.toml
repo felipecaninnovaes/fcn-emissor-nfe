@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-krilla = "0.6.0"
+krilla = "0.7.0"
 roxmltree = "0.21.1"
 thiserror = "2.0.21"
 ttf-parser = "0.25.1"
